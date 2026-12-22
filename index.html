@@ -18897,12 +18897,23 @@ function pRegion(name){
 function pCode(name){_pcfg3();var m=CFG.patientMeta[_pnorm(name)];return m?m.code:'';}
 function maskName(name){name=(name||'').trim();if(!name)return '';var p=name.split(/\s+/);if(p.length===1)return p[0];return p[0]+' '+p[p.length-1].charAt(0).toUpperCase()+'.';}
 function pLabel(name){_pcfg3();if(!name)return '';var code=pCode(name);var base=CFG.privacyMode?maskName(name):name;return (code?code+' \u00B7 ':'')+base;}
+// 22 Dec: this runs before every bill card. When the same patient name had two rows with different regions
+// (e.g. UAE and Global), each call flipped the region and code and saved all settings — once per card, so 2,000
+// cards froze the page. Now a name whose saved region matches any of its rows is left alone, and a repeat call
+// with nothing new to do returns at once.
+var _apcSig='';
+function _apcKey(pl){var o=Object.keys(CFG.patientMeta||{}).length+'|';for(var i=0;i<pl.length;i++){var p=pl[i];o+=p.id+(p.region||'')+(p.name||'')+'|';}return o;}
 function assignPatCodesAll(){
   _pcfg3();var changed=false;
-  (typeof patients!=='undefined'?patients:[]).forEach(function(p){
+  var _pl=(typeof patients!=='undefined'?patients:[]);
+  var _sig=_apcKey(_pl);
+  if(_sig===_apcSig)return;
+  var _regs={};_pl.forEach(function(p){var k=_pnorm(p.name);if(k)(_regs[k]=_regs[k]||{})[p.region||'UAE']=1;});
+  _pl.forEach(function(p){
     var k=_pnorm(p.name);if(!k)return;
     var dbRegion=p.region||'UAE';
     var m=CFG.patientMeta[k];
+    if(m&&m.region!==dbRegion&&_regs[k]&&_regs[k][m.region]){if(!m.code){m.code=_nextPatCode(m.region);changed=true;}return;}
     if(!m){
       // New entry — create with DB region
       CFG.patientMeta[k]={region:dbRegion,code:_nextPatCode(dbRegion)};changed=true;
@@ -18916,7 +18927,8 @@ function assignPatCodesAll(){
     }
     if(!m.code){m.code=_nextPatCode(dbRegion);changed=true;}
   });
-  if(changed&&typeof saveCFG==='function'){try{saveCFG();}catch(e){}}}
+  if(changed&&typeof saveCFG==='function'){try{saveCFG();}catch(e){}}
+  _apcSig=_apcKey(_pl);}
 
 function _updPrivBtn(){_pcfg3();var b=document.getElementById('privBtn');if(!b)return;b.innerHTML=(CFG.privacyMode?_EYEOFF:_EYE)+'<span style="margin-left:5px;">'+(CFG.privacyMode?'Masked':'Full names')+'</span>';if(CFG.privacyMode)b.classList.add('on');else b.classList.remove('on');}
 function togglePrivacy(){_pcfg3();CFG.privacyMode=!CFG.privacyMode;if(typeof saveCFG==='function')saveCFG();_updPrivBtn();
@@ -21191,6 +21203,40 @@ function saveProtPinsAudit(){}
 </script>
 <!-- /AMARA MODULES: speed (d) -->
 
+<!-- AMARA MODULES: sync watchdog (22 Dec). If a sync never answers (a stalled sign-in token or a dropped
+     connection), the status used to stay on "Syncing…" forever with an empty Bills list. After 40 seconds
+     it now says so, and tapping the status starts a fresh full load. It reads nothing and changes no data. -->
+<script>
+(function(){
+  var orig = window.setSS, timer = null, stalls = 0, lastStall = 0, LIMIT = 40000;
+  if (typeof orig !== 'function') return;
+  window.setSS = function(st, m){
+    orig.apply(this, arguments);
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (st === 'sy') {
+      timer = setTimeout(function(){
+        timer = null;
+        var now = Date.now();
+        stalls = (now - lastStall < 10 * 60e3) ? stalls + 1 : 1; lastStall = now;
+        try { dbLoad._retried = false; dbLoad._cntTries = 0; } catch (e) {}
+        orig('er', 'Sync stuck \u2014 tap to retry');
+        window.__amaraSyncStuck = true;
+        try {
+          toast(stalls >= 2
+            ? 'Still not syncing. Please reload the page; if it asks, sign in again. Nothing you saved is lost.'
+            : 'The sync didn\u2019t answer. Tap the status at the top to try again.', 'er');
+        } catch (e) {}
+      }, LIMIT);
+    } else if (st === 'ok') { stalls = 0; window.__amaraSyncStuck = false; }
+  };
+  var mr = window.manualRefresh;
+  if (typeof mr === 'function') window.manualRefresh = function(){
+    if (window.__amaraSyncStuck) { window.__amaraSyncStuck = false; window.setSS('sy', 'Refreshing\u2026'); return dbLoad({ full: true }); }
+    return mr.apply(this, arguments);
+  };
+})();
+</script>
+
 <!-- AMARA MODULES: quick accounts. Admins can add or change a bill's SO / Invoice number straight
      from the bill view, without opening Edit. It goes through billing's own steps: the same
      status rules as the Edit form (SO = Checked, Invoice = Invoiced, either locks the bill) and
@@ -23175,7 +23221,7 @@ body.dash-panel-open .amara-ask-fab{display:none!important;}
   // New version check: browsers (Safari especially, and Amara saved to a phone's home screen) can keep showing
   // an old copy of this page. Every 10 minutes, and when the page comes back into view, look for a newer copy
   // and offer a one-tap reload.
-  var BUILD = '2026-12-15b'; window.AMARA_BUILD = BUILD;
+  var BUILD = '2026-12-22b'; window.AMARA_BUILD = BUILD;
   var seenNewer = '';
   function checkVersion(){
     if (!window.fetch || document.hidden) return;
