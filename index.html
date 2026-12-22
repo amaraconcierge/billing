@@ -21236,6 +21236,8 @@ function saveProtPinsAudit(){}
 </script>
 <!-- /AMARA MODULES: speed (d) -->
 
+
+
 <!-- AMARA MODULES: task side panel (22 Dec). When the task view shows its own side menu (wide screens), the
      tab row above it is hidden on that page only and the task view grows to fill the window. Other pages keep
      the tab row. -->
@@ -23282,7 +23284,7 @@ body.dash-panel-open .amara-ask-fab{display:none!important;}
   // New version check: browsers (Safari especially, and Amara saved to a phone's home screen) can keep showing
   // an old copy of this page. Every 10 minutes, and when the page comes back into view, look for a newer copy
   // and offer a one-tap reload.
-  var BUILD = '2026-12-22d'; window.AMARA_BUILD = BUILD;
+  var BUILD = '2026-12-22f'; window.AMARA_BUILD = BUILD;
   var seenNewer = '';
   function checkVersion(){
     if (!window.fetch || document.hidden) return;
@@ -24980,6 +24982,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
     }
     return itemLabel || 'Time';
   }
+  function placeOf(d){ var v = d && (d.hospital || d.facility || d.paid_to || d.pharmacy || d.clinic || d.venue || ''); if (v && typeof v === 'object') v = v.name || v.label || ''; return String(v || '').trim(); }
   function whoFor(cat, d, b){
     if (cat === 'Physician admin time') return alias(d.padh_dn || d.dn || d.cn || '');
     if (cat === 'Consultation') return alias(d.dn || d.cn || '');
@@ -25008,7 +25011,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
           if (f && !condOk(f, d)) return;                              // switched-off section: not billed, not counted
           if (k === 'dur' && (d.no_consult === true || d.no_consult === 'true')) return;
           var cat = catFor(iid, k, d, lab);
-          times.push({ fu: false, sk: sk, iid: iid, item: lab, field: (f && (f.l || f.label)) || k, cat: cat, mins: m, hours: hoursFor(d, k, fields), who: whoFor(cat, d, b), date: ymd(d.arr_date), desc: d.adesc ? String(d.adesc) : '' });
+          times.push({ fu: false, sk: sk, iid: iid, item: lab, field: (f && (f.l || f.label)) || k, cat: cat, mins: m, hours: hoursFor(d, k, fields), who: whoFor(cat, d, b), date: ymd(d.arr_date), desc: d.adesc ? String(d.adesc) : '', ext: /ext/i.test(sk), place: placeOf(d), mode: String(d.mode || ''), al: String(d.al || d.pl || '') });
         });
       });
     });
@@ -25031,7 +25034,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
         if (!hrs) hrs = hoursFor(sd, 'dur', fields);
       }
       var rec = { idx: i, date: ymd(fu.date) || arr, time: fu.time || '', label: label, desc: desc, fee: fee, hours: hrs, region: fu.region || b.branch || '', section: fu.section || '', times: fuTimes };
-      fuTimes.forEach(function(t){ times.push({ fu: true, fuIdx: i, item: 'Follow-up — ' + label, field: t.field, cat: t.cat, mins: t.mins, hours: t.hours, who: t.who, date: rec.date, desc: desc }); });
+      fuTimes.forEach(function(t){ var dd = t.d || {}; times.push({ fu: true, fuIdx: i, item: 'Follow-up — ' + label, field: t.field, cat: t.cat, mins: t.mins, hours: t.hours, who: t.who, date: rec.date, desc: desc, ext: /ext/i.test(fu.section || ''), place: placeOf(dd), mode: String(dd.mode || ''), al: String(dd.al || dd.pl || fu.location || '') }); });
       fus.push(rec);
     });
     // billable lines: the same lines the bill card adds up (frozen prices respected)
@@ -25042,7 +25045,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
       var o = { label: lbl, amt: amt, cur: cur, ext: !!l.external, disc: !!l.isDiscount, tax: !!l.tax, gw: !!l.isGoodwill, fu: false, date: arr, hours: normH(lbl), mins: 0, desc: l.desc || '', cat: '' };
       if (/^Follow-up \(/.test(lbl)){
         var f = fuQ.shift(); o.fu = true;
-        if (f){ o.date = f.date; o.hours = o.hours || f.hours; o.fuIdx = f.idx; o.mins = f.times.reduce(function(s, t){ return s + t.mins; }, 0); o.label = 'Follow-up — ' + f.label; o.desc = f.desc; }
+        if (f){ o.date = f.date; o.hours = o.hours || f.hours; o.fuIdx = f.idx; o.mins = f.times.reduce(function(s, t){ return s + t.mins; }, 0); var _ft = times.find(function(t){ return t.fu && t.fuIdx === f.idx; }); if (_ft){ _ft.amt = (_ft.amt || 0) + amt; _ft.cur = cur; o.tref = _ft; } o.label = 'Follow-up — ' + f.label; o.desc = f.desc; }
       } else {
         // which item this line came from (longest item name the line starts with) → its date, hours and time
         var best = null, L = lbl.toLowerCase();
@@ -25052,7 +25055,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
         var cands = times.filter(function(t){ return !t.fu && !usedT[times.indexOf(t)] && (best ? t.iid === best.iid && t.sk === best.sk : (l._sk ? t.sk === l._sk : true)) && (tk === 'padh' ? t.cat === 'Physician admin time' : tk === 'adh' ? (t.cat === 'Concierge coordination' || t.cat === 'Medication admin time') : t.cat === 'Consultation' || t.cat === 'Nurse visit'); });
         if (best){ o.date = best.date || arr; o.item = best.label; if (!o.hours) o.hours = tk === 'padh' ? normH(best.d.padh_h) : tk === 'adh' ? (normH(best.d.adh_h) || normH(best.d.ph2)) : (normH(best.d.ch) || normH(best.d.nv) || normH(best.d.ph2) || normH(best.d.when));
           if (!tk && /physician services|consult/i.test(lbl) && (best.d.dn || best.d.cn)){ var _dn = String(best.d.dn || best.d.cn).trim(); o.desc = o.desc || [best.d.ct, best.d.mode].filter(Boolean).join(' ') + ' consultation with ' + (typeof _withDr === 'function' ? _withDr(_dn) : _dn); } if (/medication/i.test(lbl) && best.d.meds) o.desc = o.desc || String(best.d.meds).trim(); }
-        if (cands.length && (tk || /consult|physician services|nurs|visit/i.test(lbl))){ var t0 = cands[0]; usedT[times.indexOf(t0)] = 1; o.mins = t0.mins; if (!o.hours) o.hours = t0.hours; }
+        if (cands.length && (tk || /consult|physician services|nurs|visit/i.test(lbl))){ var t0 = cands[0]; usedT[times.indexOf(t0)] = 1; o.mins = t0.mins; t0.amt = (t0.amt || 0) + amt; t0.cur = cur; o.tref = t0; if (!o.hours) o.hours = t0.hours; }
       }
       o.cat = lineCat(o);
       lines.push(o);
@@ -25446,6 +25449,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
   };
   window.amaraInvSoReport = function(){ try { _rptSub = 'invso'; } catch(e){} if (typeof showPage === 'function') showPage('reports'); else render(); };
   // bills change (save, realtime) → recompute only those bills
+  window.amaraBillModel = model; window.amaraBillCat = lineCat;
   window.amaraInvSoInvalidate = function(id){ if (id) CACHE.delete(id); else CACHE.clear(); DEFS = null; };
 })();
 </script>
@@ -26193,6 +26197,744 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
 })();
 </script>
 <!-- /AMARA MODULES: FOC check -->
+
+<!-- AMARA MODULES: Time & location report (22 Dec). Reports → "Time & location", for all admins. Every timed entry on
+     every bill (concierge, doctor, nurse), with In / Out of Hours, who, internal or external, region, place of the visit,
+     remote or in person, and what it was charged. Overview (totals, grouped any way) and Detail (one row per entry),
+     both filterable and sortable, plus Excel and print. Reads bills only; changes nothing. Uses the same bill reader
+     as the Invoice / SO report, so times and amounts match the bill cards. -->
+<style>
+#tl{padding:4px 2px 30px}
+#tl .tl-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;background:var(--wh);border:1px solid var(--bo);border-radius:var(--rl);padding:12px 14px;margin:0 0 12px;box-shadow:var(--sh)}
+#tl .tl-f{display:flex;flex-direction:column;gap:3px}
+#tl .tl-f>span{font-size:9px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--m2)}
+#tl .tl-f input,#tl .tl-f select{font:12px var(--sans);padding:6px 8px;border:1px solid var(--bo2);border-radius:8px;background:var(--wh);color:var(--tx);max-width:170px}
+#tl .tl-f input[type=search]{width:170px}
+#tl .tl-btns{display:flex;gap:6px;margin-left:auto;align-items:center}
+#tl .tl-b{font:600 12px var(--sans);padding:7px 12px;border-radius:99px;border:1px solid var(--bo2);background:var(--wh);cursor:pointer;color:var(--tx)}
+#tl .tl-b.pri{background:var(--g,#021620);color:#fff;border-color:transparent}
+#tl .tl-seg{display:inline-flex;border:1px solid var(--bo2);border-radius:99px;overflow:hidden}
+#tl .tl-seg button{font:600 12px var(--sans);padding:7px 14px;border:0;background:var(--wh);cursor:pointer;color:var(--mu)}
+#tl .tl-seg button.on{background:var(--g,#021620);color:#fff}
+#tl .tl-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:0 0 12px}
+#tl .tl-k{background:var(--wh);border:1px solid var(--bo);border-radius:var(--rl);padding:11px 14px;box-shadow:var(--sh)}
+#tl .tl-k b{display:block;font:italic 500 26px var(--serif);line-height:1.1;color:var(--tx)}
+#tl .tl-k span{font-size:9.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--m2)}
+#tl .tl-k small{display:block;font-size:11px;color:var(--mu);margin-top:2px}
+#tl .tl-card{background:var(--wh);border:1px solid var(--bo);border-radius:var(--rl);box-shadow:var(--sh);margin:0 0 12px;overflow:hidden}
+#tl .tl-ch{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border-bottom:1px solid var(--bo)}
+#tl .tl-ch h3{margin:0;font:italic 500 19px var(--serif)}
+#tl .tl-ch .tl-sp{flex:1}
+#tl .tl-scroll{overflow:auto;max-height:70vh}
+#tl table{border-collapse:collapse;width:100%;font-size:12px}
+#tl th{position:sticky;top:0;background:#021620;color:#FBF7EC;text-align:left;font-weight:600;font-size:11px;padding:7px 9px;white-space:nowrap;cursor:pointer;user-select:none;z-index:1}
+#tl th.num,#tl td.num{text-align:right}
+#tl td{padding:6px 9px;border-bottom:1px solid var(--bo);vertical-align:top}
+#tl tr:nth-child(even) td{background:rgba(26,26,26,.018)}
+#tl tbody tr:hover td{background:rgba(194,138,58,.08)}
+#tl tr.tot td{font-weight:700;background:var(--wh2)!important;border-top:2px solid var(--bo2)}
+#tl .pill{display:inline-block;font-size:10px;font-weight:700;padding:1px 7px;border-radius:99px;white-space:nowrap}
+#tl .pill.in{background:#E1F5EE;color:#085041}#tl .pill.out{background:#FCEAEA;color:#963030}#tl .pill.none{background:#eee;color:#666}
+#tl .pill.ext{background:#FBEEDD;color:#B8661C}#tl .pill.int{background:#E6EEF5;color:#24527A}
+#tl a.lk{color:var(--oc);font-weight:600;cursor:pointer;text-decoration:none}
+#tl .bar-s{height:6px;border-radius:3px;background:var(--oc);min-width:2px}
+#tl .muted{color:var(--m2)}
+#tl .tl-more{padding:10px 14px;text-align:center}
+#tl .tl-note{font-size:11px;color:var(--m2);padding:8px 14px}
+#tl .tl-mx td.num b{font-weight:700}
+</style>
+<script>
+(function(){
+  'use strict';
+  if (typeof window.renderReportsPage !== 'function') return;
+  function allowed(){ try { return !!(window._authProfile && _authProfile.role === 'admin'); } catch(e){ return false; } }
+  var E = function(s){ return typeof esc === 'function' ? esc(s) : String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); };
+  var KEY = 'amara_tl_v1';
+  var DEF = { view: 'overview', group: 'who', preset: 'month', from: '', to: '', br: '', side: '', type: '', who: '', hrs: '', mode: '', region: '', place: '', st: '', q: '', charge: '', sort: { d: ['date', -1], g: ['mins', -1] }, shown: 300 };
+  var S = (function(){ try { var x = JSON.parse(localStorage.getItem(KEY) || 'null'); if (x) return Object.assign({}, DEF, x, { sort: Object.assign({}, DEF.sort, x.sort || {}), shown: 300 }); } catch(e){} return JSON.parse(JSON.stringify(DEF)); })();
+  function save(){ try { localStorage.setItem(KEY, JSON.stringify(S)); } catch(e){} }
+  (function(){ if (S.preset !== 'custom'){ var r = range(S.preset); S.from = r.f; S.to = r.t; } })();
+
+  function iso(d){ return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
+  function range(p){
+    var n = new Date(), y = n.getFullYear(), m = n.getMonth(), q = Math.floor(m / 3) * 3;
+    switch (p){
+      case 'month': return { f: iso(new Date(y, m, 1)), t: iso(new Date(y, m + 1, 0)) };
+      case 'lmonth': return { f: iso(new Date(y, m - 1, 1)), t: iso(new Date(y, m, 0)) };
+      case 'quarter': return { f: iso(new Date(y, q, 1)), t: iso(new Date(y, q + 3, 0)) };
+      case 'lquarter': return { f: iso(new Date(y, q - 3, 1)), t: iso(new Date(y, q, 0)) };
+      case 'year': return { f: iso(new Date(y, 0, 1)), t: iso(new Date(y, 11, 31)) };
+      case 'lyear': return { f: iso(new Date(y - 1, 0, 1)), t: iso(new Date(y - 1, 11, 31)) };
+      default: return { f: '', t: '' };
+    }
+  }
+  var MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  function dShow(d){ var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d || '')); return m ? (+m[3]) + ' ' + MON[+m[2] - 1] + ' ' + m[1] : '\u2014'; }
+  function hm(m){ m = Math.round(m || 0); var h = Math.floor(m / 60), r = m % 60; return h + ':' + (r < 10 ? '0' : '') + r; }
+  function hrsDec(m){ return Math.round((m || 0) / 60 * 100) / 100; }
+  function money(n, c){ n = Math.round((n || 0) * 100) / 100; return (c ? c + ' ' : '') + n.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function curs(o){ return Object.keys(o).filter(function(c){ return Math.abs(o[c]) >= 0.005; }).sort(function(a, b){ return a === 'AED' ? -1 : b === 'AED' ? 1 : a.localeCompare(b); }); }
+  function totText(o){ var l = curs(o); return l.length ? l.map(function(c){ return money(o[c], c); }).join('<br>') : '<span class="muted">\u2014</span>'; }
+  function add(o, k, v){ o[k] = (o[k] || 0) + (v || 0); }
+
+  // ── one row per timed entry (and per time-type charge with no time typed) ──
+  var TYPE = { 'Physician admin time': 'Doctor', 'Consultation': 'Doctor', 'Concierge coordination': 'Concierge', 'Medication admin time': 'Concierge', 'Medication': 'Concierge', 'Nurse visit': 'Nurse', 'Phlebotomy': 'Nurse' };
+  function typeOf(cat){ return TYPE[cat] || 'Other'; }
+  function modeOf(mode, type){
+    var s = String(mode || '');
+    if (type === 'Concierge') return /accompan/i.test(s) ? 'In person' : 'Concierge desk';   // coordination is desk work, even for a home visit
+    if (/virtual|video|tele|phone|remote/i.test(s)) return 'Remote';
+    if (/home|face|clinic|accompan|in.?person|hotel/i.test(s)) return 'In person';
+    if (type === 'Nurse') return 'In person';
+    if (type === 'Concierge') return 'Concierge desk';
+    return 'Not stated';
+  }
+  function regionOf(br, al){ var a = String(al || '').trim(); a = /^int/i.test(a) ? 'International' : /^(local|inside)/i.test(a) ? 'Local' : /^outside/i.test(a) ? 'Outside UAE' : a; return (br || 'UAE') + (a ? ' \u00b7 ' + a : ''); }
+  function label(n){ try { return typeof pLabel === 'function' ? pLabel(n) : n; } catch(e){ return n; } }
+  function allRows(){
+    var out = [], mf = window.amaraBillModel; if (typeof mf !== 'function') return out;
+    (Array.isArray(window.bills) ? window.bills : []).forEach(function(b){
+      if (!b || b._isQuote) return; var m; try { m = mf(b); } catch(e){ return; }
+      var amt = new Map(); m.times.forEach(function(t){ if (t.amt) amt.set(t, { a: t.amt, c: t.cur || 'AED' }); });
+      // time-type charges the reader couldn't tie to a time: give them to the first untied entry of the same type
+      m.lines.forEach(function(l){
+        if (l.tref || !(l.amt > 0) || l.disc || l.tax || l.gw) return; var ty = typeOf(l.cat); if (ty === 'Other') return;
+        var t = m.times.find(function(x){ return !amt.has(x) && typeOf(x.cat) === ty && (!l.fu || x.fu); });
+        if (t) amt.set(t, { a: l.amt, c: l.cur || 'AED' });
+        else out.push(row(m, { cat: l.cat, mins: 0, hours: l.hours || '', who: '', item: l.label, field: '', date: l.date || m.arr, ext: !!l.ext, place: '', mode: '', al: '' }, { a: l.amt, c: l.cur || 'AED' }, true));
+      });
+      m.times.forEach(function(t){ out.push(row(m, t, amt.get(t), false)); });
+    });
+    return out;
+  }
+  function row(m, t, a, noTime){
+    var ty = typeOf(t.cat);
+    return { id: m.id, no: m.no, patient: label(m.patient), code: m.code, status: m.status, ref: m.inv || m.so || '', branch: m.branch,
+      date: t.date || m.arr, type: ty, cat: t.cat, who: t.who || (ty === 'Concierge' ? m.by : '') || '', item: t.item || '', field: t.field || '',
+      side: t.ext ? 'External' : 'Internal', hours: t.hours || 'Not set', mins: t.mins || 0, amt: a ? a.a : 0, cur: a ? a.c : '',
+      mode: modeOf(t.mode, ty), place: t.place || '', region: regionOf(m.branch, t.al), month: String(t.date || m.arr || '').slice(0, 7), noTime: !!noTime, fu: !!t.fu };
+  }
+  function ok(r){
+    if (S.from && (!r.date || r.date < S.from)) return false; if (S.to && (!r.date || r.date > S.to)) return false;
+    if (S.br && r.branch !== S.br) return false; if (S.side && r.side !== S.side) return false; if (S.type && r.type !== S.type) return false;
+    if (S.who && r.who !== S.who) return false; if (S.hrs && r.hours !== S.hrs) return false; if (S.mode && r.mode !== S.mode) return false;
+    if (S.region && r.region !== S.region) return false; if (S.st && r.status !== S.st) return false;
+    if (S.place && r.place !== S.place) return false;
+    if (S.charge === 'charged' && !(r.amt > 0)) return false; if (S.charge === 'free' && r.amt > 0) return false; if (S.charge === 'notime' && !r.noTime) return false;
+    if (S.q){ var q = S.q.toLowerCase(); if ([r.no, r.patient, r.code, r.who, r.item, r.field, r.place, r.ref, r.cat].join(' ').toLowerCase().indexOf(q) < 0) return false; }
+    return true;
+  }
+  var GROUPS = { who: 'Person', type: 'Type', side: 'Internal / external', place: 'Place of visit', region: 'Region', mode: 'Remote / in person', month: 'Month', patient: 'Patient', cat: 'Kind of time' };
+  function gval(r, g){ var v = g === 'month' ? r.month : r[g]; if (g === 'month' && v){ var p = v.split('-'); v = MON[+p[1] - 1] + ' ' + p[0]; } return v || (g === 'place' ? 'Not stated' : g === 'who' ? 'Not named' : '\u2014'); }
+  function groupBy(rows, g){
+    var o = {}; rows.forEach(function(r){ var k = gval(r, g), x = o[k] || (o[k] = { k: k, n: 0, mins: 0, hrs: {}, amt: {}, bills: new Set(), month: r.month }); x.n++; x.mins += r.mins; add(x.hrs, r.hours, r.mins); if (r.amt) add(x.amt, r.cur, r.amt); x.bills.add(r.id); if (g === 'month') x.month = r.month; });
+    return Object.keys(o).map(function(k){ return o[k]; });
+  }
+  function sorter(key, rows, get){
+    var s = S.sort[key] || [], col = s[0], dir = s[1] || 1;
+    return rows.slice().sort(function(a, b){ var x = get(a, col), y = get(b, col); if (typeof x === 'number' || typeof y === 'number') return ((x || 0) - (y || 0)) * dir; return String(x || '').localeCompare(String(y || '')) * dir; });
+  }
+  function th(key, col, lab, num){ var s = S.sort[key] || [], on = s[0] === col; return '<th class="' + (num ? 'num' : '') + '" data-sort="' + key + ':' + col + '">' + lab + (on ? (s[1] > 0 ? ' \u25b2' : ' \u25bc') : '') + '</th>'; }
+  function hPill(h){ return '<span class="pill ' + (h === 'In Hours' ? 'in' : h === 'Out of Hours' ? 'out' : 'none') + '">' + E(h) + '</span>'; }
+  function opts(list, cur, all){ return '<option value="">' + E(all) + '</option>' + list.map(function(v){ var val = Array.isArray(v) ? v[0] : v, lab = Array.isArray(v) ? v[1] : v; return '<option value="' + E(val) + '"' + (String(cur) === String(val) ? ' selected' : '') + '>' + E(lab) + '</option>'; }).join(''); }
+  function uniq(a){ return Array.from(new Set(a.filter(Boolean))).sort(function(x, y){ return String(x).localeCompare(String(y)); }); }
+
+  var LAST = { rows: [] };
+  function render(){
+    var pg = document.getElementById('page-reports'); if (!pg) return;
+    var all = allRows(), rows = all.filter(ok); LAST.rows = rows;
+    var timed = rows.filter(function(r){ return !r.noTime; });
+    var T = { mins: 0, Concierge: 0, Doctor: 0, Nurse: 0, Other: 0, out: 0, amt: {}, bills: new Set(), pats: new Set(), Internal: 0, External: 0 };
+    rows.forEach(function(r){ T.mins += r.mins; T[r.type] += r.mins; T[r.side] += r.mins; if (r.hours === 'Out of Hours') T.out += r.mins; if (r.amt) add(T.amt, r.cur, r.amt); T.bills.add(r.id); T.pats.add(r.patient); });
+    var dateBits = (S.from || S.to) ? dShow(S.from) + ' \u2013 ' + dShow(S.to) : 'All dates';
+    var h = '<div id="tl">';
+    h += '<div class="tl-bar">' +
+      f('Period', '<select data-k="preset">' + opts([['month','This month'],['lmonth','Last month'],['quarter','This quarter'],['lquarter','Last quarter'],['year','This year'],['lyear','Last year'],['custom','Custom dates']], S.preset, 'All dates') + '</select>') +
+      f('From', '<input type="date" data-k="from" value="' + E(S.from) + '">') + f('To', '<input type="date" data-k="to" value="' + E(S.to) + '">') +
+      f('Branch', '<select data-k="br">' + opts(uniq(all.map(function(r){ return r.branch; })), S.br, 'All branches') + '</select>') +
+      f('Internal / external', '<select data-k="side">' + opts(['Internal', 'External'], S.side, 'Both') + '</select>') +
+      f('Type', '<select data-k="type">' + opts(['Concierge', 'Doctor', 'Nurse', 'Other'], S.type, 'All types') + '</select>') +
+      f('Person', '<select data-k="who">' + opts(uniq(all.map(function(r){ return r.who; })), S.who, 'Everyone') + '</select>') +
+      f('Hours', '<select data-k="hrs">' + opts(['In Hours', 'Out of Hours', 'Not set'], S.hrs, 'In & out') + '</select>') +
+      f('Remote / in person', '<select data-k="mode">' + opts(['In person', 'Remote', 'Concierge desk', 'Not stated'], S.mode, 'All') + '</select>') +
+      f('Region', '<select data-k="region">' + opts(uniq(all.map(function(r){ return r.region; })), S.region, 'All regions') + '</select>') +
+      f('Place of visit', '<select data-k="place">' + opts(uniq(all.map(function(r){ return r.place; })), S.place, 'All places') + '</select>') +
+      f('Bill status', '<select data-k="st">' + opts(uniq(all.map(function(r){ return r.status; })), S.st, 'Any status') + '</select>') +
+      f('Charged', '<select data-k="charge">' + opts([['charged','Charged'],['free','Not charged'],['notime','Charged, no time typed']], S.charge, 'All') + '</select>') +
+      f('Search', '<input type="search" data-k="q" value="' + E(S.q) + '" placeholder="Bill, patient, person, place\u2026">') +
+      '<div class="tl-btns"><button class="tl-b" id="tl-reset">Clear filters</button><button class="tl-b" id="tl-pr">Print</button><button class="tl-b pri" id="tl-xl">\u2193 Excel</button></div></div>';
+    h += '<div class="tl-kpis">' +
+      k(hm(T.mins), 'Total time', hrsDec(T.mins) + ' hours \u00b7 ' + T.bills.size + ' bills') +
+      k(hm(T.Concierge), 'Concierge', pct(T.Concierge, T.mins)) + k(hm(T.Doctor), 'Doctor', pct(T.Doctor, T.mins)) + k(hm(T.Nurse), 'Nurse', pct(T.Nurse, T.mins)) +
+      k(pct(T.out, T.mins) || '0%', 'Out of Hours', hm(T.out) + ' of ' + hm(T.mins)) +
+      k(hm(T.Internal) + ' / ' + hm(T.External), 'Internal / external', T.pats.size + ' patients') +
+      '<div class="tl-k"><span>Charged for this time (before VAT)</span><b style="font-size:17px;font-style:normal;font-family:var(--sans);font-weight:700;line-height:1.35">' + totText(T.amt) + '</b></div></div>';
+    h += '<div style="display:flex;gap:10px;align-items:center;margin:0 0 10px;flex-wrap:wrap"><div class="tl-seg"><button data-view="overview" class="' + (S.view === 'overview' ? 'on' : '') + '">Overview</button><button data-view="detail" class="' + (S.view === 'detail' ? 'on' : '') + '">Detail \u00b7 ' + rows.length + ' entries</button></div><span class="muted" style="font-size:12px">' + E(dateBits) + ' \u00b7 dates are the arrangement dates</span></div>';
+    h += S.view === 'detail' ? detail(rows) : overview(rows, T);
+    h += '</div>';
+    pg.innerHTML = h;
+    try { pg.insertAdjacentHTML('afterbegin', subBar(tabs(), 'timeloc', 'rptTab')); } catch(e){}
+    wire(pg);
+    tidyPills();
+    function f(l, inner){ return '<label class="tl-f"><span>' + l + '</span>' + inner + '</label>'; }
+    function k(v, l, s){ return '<div class="tl-k"><span>' + l + '</span><b>' + v + '</b>' + (s ? '<small>' + s + '</small>' : '') + '</div>'; }
+  }
+  function pct(a, b){ return b ? Math.round(a / b * 100) + '%' : ''; }
+  function overview(rows, T){
+    var G = groupBy(rows, S.group), max = Math.max.apply(null, G.map(function(x){ return x.mins; }).concat([1]));
+    var cs = curs(G.reduce(function(o, x){ curs(x.amt).forEach(function(c){ o[c] = 1; }); return o; }, {}));
+    var get = function(x, c){ if (c === 'k') return S.group === 'month' ? x.month : x.k; if (c === 'n') return x.n; if (c === 'bills') return x.bills.size; if (c === 'in') return x.hrs['In Hours'] || 0; if (c === 'out') return x.hrs['Out of Hours'] || 0; if (c === 'ns') return x.hrs['Not set'] || 0; if (c.indexOf('c:') === 0) return x.amt[c.slice(2)] || 0; return x.mins; };
+    G = sorter('g', G, get);
+    var h = '<div class="tl-card"><div class="tl-ch"><h3>By ' + E(GROUPS[S.group].toLowerCase()) + '</h3><label class="tl-f" style="flex-direction:row;align-items:center;gap:6px"><span>Group by</span><select data-k="group">' + Object.keys(GROUPS).map(function(g){ return '<option value="' + g + '"' + (S.group === g ? ' selected' : '') + '>' + GROUPS[g] + '</option>'; }).join('') + '</select></label><div class="tl-sp"></div><span class="muted" style="font-size:11px">Click a row to see its entries</span></div><div class="tl-scroll"><table><thead><tr>' +
+      th('g', 'k', GROUPS[S.group]) + th('g', 'n', 'Entries', 1) + th('g', 'bills', 'Bills', 1) + th('g', 'in', 'In Hours', 1) + th('g', 'out', 'Out of Hours', 1) + th('g', 'ns', 'Not set', 1) + th('g', 'mins', 'Total time', 1) + '<th class="num">Hours</th><th style="width:16%">Share</th>' + cs.map(function(c){ return th('g', 'c:' + c, 'Charged ' + c, 1); }).join('') + '</tr></thead><tbody>';
+    G.forEach(function(x){ h += '<tr data-drill="' + E(x.k) + '" style="cursor:pointer"><td><a class="lk">' + E(x.k) + '</a></td><td class="num">' + x.n + '</td><td class="num">' + x.bills.size + '</td><td class="num">' + hm(x.hrs['In Hours']) + '</td><td class="num">' + hm(x.hrs['Out of Hours']) + '</td><td class="num">' + hm(x.hrs['Not set']) + '</td><td class="num"><b>' + hm(x.mins) + '</b></td><td class="num">' + hrsDec(x.mins) + '</td><td><div class="bar-s" style="width:' + Math.round(x.mins / max * 100) + '%"></div></td>' + cs.map(function(c){ return '<td class="num">' + (x.amt[c] ? money(x.amt[c]) : '<span class="muted">\u2014</span>') + '</td>'; }).join('') + '</tr>'; });
+    var tot = {}; rows.forEach(function(r){ add(tot, r.hours, r.mins); }); var ta = {}; rows.forEach(function(r){ if (r.amt) add(ta, r.cur, r.amt); });
+    h += '<tr class="tot"><td>Total</td><td class="num">' + rows.length + '</td><td class="num">' + T.bills.size + '</td><td class="num">' + hm(tot['In Hours']) + '</td><td class="num">' + hm(tot['Out of Hours']) + '</td><td class="num">' + hm(tot['Not set']) + '</td><td class="num">' + hm(T.mins) + '</td><td class="num">' + hrsDec(T.mins) + '</td><td></td>' + cs.map(function(c){ return '<td class="num">' + money(ta[c]) + '</td>'; }).join('') + '</tr>';
+    h += '</tbody></table></div>' + (G.length ? '' : '<div class="tl-note">No time in this period with these filters.</div>') + '</div>';
+    // internal vs external by type: the broad picture at a glance
+    var types = ['Concierge', 'Doctor', 'Nurse', 'Other'], M = {}; rows.forEach(function(r){ var x = M[r.type] || (M[r.type] = { Internal: 0, External: 0, ai: {}, ae: {} }); x[r.side] += r.mins; if (r.amt) add(r.side === 'Internal' ? x.ai : x.ae, r.cur, r.amt); });
+    h += '<div class="tl-card tl-mx"><div class="tl-ch"><h3>Internal and external, by type</h3><div class="tl-sp"></div><span class="muted" style="font-size:11px">Internal: Amara\u2019s own team \u00b7 External: outside doctors, nurses and providers</span></div><div class="tl-scroll"><table><thead><tr><th>Type</th><th class="num">Internal time</th><th class="num">Internal charged</th><th class="num">External time</th><th class="num">External charged</th><th class="num">Total time</th></tr></thead><tbody>' +
+      types.filter(function(t){ return M[t]; }).map(function(t){ var x = M[t]; return '<tr><td><a class="lk" data-type="' + t + '">' + t + '</a></td><td class="num">' + hm(x.Internal) + '</td><td class="num">' + totText(x.ai) + '</td><td class="num">' + hm(x.External) + '</td><td class="num">' + totText(x.ae) + '</td><td class="num"><b>' + hm(x.Internal + x.External) + '</b></td></tr>'; }).join('') + '</tbody></table></div></div>';
+    var nt = rows.filter(function(r){ return r.hours === 'Not set' && r.mins; }).length, nc = rows.filter(function(r){ return r.noTime; }).length;
+    if (nt || nc) h += '<div class="tl-note">' + (nt ? '\u26a0 ' + nt + ' entr' + (nt === 1 ? 'y has' : 'ies have') + ' time but no In / Out of Hours chosen. ' : '') + (nc ? nc + ' charge' + (nc === 1 ? ' is' : 's are') + ' for time with no minutes typed (e.g. a fixed-fee consultation); they count in the amounts, not the hours.' : '') + '</div>';
+    return h;
+  }
+  function detail(rows){
+    var get = function(r, c){ return c === 'mins' || c === 'amt' ? r[c] : r[c]; };
+    rows = sorter('d', rows, get);
+    var shown = rows.slice(0, S.shown);
+    var h = '<div class="tl-card"><div class="tl-ch"><h3>Every entry</h3><div class="tl-sp"></div><span class="muted" style="font-size:11px">Click a column to sort \u00b7 click a bill number to open it</span></div><div class="tl-scroll"><table><thead><tr>' +
+      th('d', 'date', 'Date') + th('d', 'no', 'Bill') + th('d', 'patient', 'Patient') + th('d', 'type', 'Type') + th('d', 'cat', 'Kind of time') + th('d', 'who', 'Person') + th('d', 'side', 'Int / ext') + th('d', 'hours', 'Hours') + th('d', 'mins', 'Time', 1) +
+      th('d', 'mode', 'Remote / in person') + th('d', 'place', 'Place of visit') + th('d', 'region', 'Region') + th('d', 'amt', 'Charged', 1) + th('d', 'status', 'Status') + th('d', 'ref', 'Invoice / SO') + '</tr></thead><tbody>';
+    shown.forEach(function(r){
+      h += '<tr><td style="white-space:nowrap">' + dShow(r.date) + '</td><td><a class="lk" data-open="' + E(r.id) + '">' + E(r.no || 'Open') + '</a></td><td>' + E(r.patient) + (r.code ? ' <span class="muted">' + E(r.code) + '</span>' : '') + '</td><td>' + E(r.type) + '</td><td>' + E(r.cat) + (r.fu ? ' <span class="muted">(follow-up)</span>' : '') + '</td><td>' + E(r.who || '\u2014') + '</td><td><span class="pill ' + (r.side === 'External' ? 'ext' : 'int') + '">' + r.side + '</span></td><td>' + hPill(r.hours) + '</td><td class="num">' + (r.noTime ? '<span class="muted" title="Charged, but no minutes typed">\u2014</span>' : hm(r.mins)) + '</td><td>' + E(r.mode) + '</td><td>' + E(r.place || '\u2014') + '</td><td>' + E(r.region) + '</td><td class="num" style="white-space:nowrap">' + (r.amt ? money(r.amt, r.cur) : '<span class="muted">\u2014</span>') + '</td><td>' + E(r.status) + '</td><td>' + E(r.ref || '\u2014') + '</td></tr>';
+    });
+    h += '</tbody></table></div>' + (rows.length > S.shown ? '<div class="tl-more"><button class="tl-b" id="tl-more">Show all ' + rows.length + ' entries</button></div>' : '') + (rows.length ? '' : '<div class="tl-note">No entries match these filters.</div>') + '</div>';
+    return h;
+  }
+  function tabs(){ return [['reports', 'Reports'], ['accounts', 'Accounts'], ['timeloc', 'Time & location']]; }
+  var deb = null;
+  function wire(pg){
+    var root = pg.querySelector('#tl'); if (!root) return;
+    // keep the other report tabs (Invoice / SO, FOC) that their own modules add
+    try { var nav = pg.querySelector('.sub-nav'); if (nav){ if (typeof window.amaraInvSoReport === 'function' && !nav.querySelector('[data-invso]') && ((window._authUser && _authUser.email) || '').toLowerCase() === 'cm@amarahealthcare.com'){ nav.insertAdjacentHTML('beforeend', '<button class="sub-pill" data-invso="1" onclick="rptTab(\'invso\')">Invoice / SO</button><button class="sub-pill" data-foc="1" onclick="rptTab(\'foc\')">FOC check</button>'); } } } catch(e){}
+    root.addEventListener('change', function(e){
+      var k2 = e.target.getAttribute('data-k'); if (!k2 || k2 === 'q') return;
+      S[k2] = e.target.value; S.shown = 300;
+      if (k2 === 'preset' && S.preset !== 'custom'){ var r = range(S.preset); S.from = r.f; S.to = r.t; }
+      if (k2 === 'from' || k2 === 'to') S.preset = 'custom';
+      save(); render();
+    });
+    root.addEventListener('input', function(e){ if (e.target.getAttribute('data-k') !== 'q') return; S.q = e.target.value; save(); clearTimeout(deb); deb = setTimeout(function(){ var pos = e.target.selectionStart; render(); var n = document.querySelector('#tl [data-k="q"]'); if (n){ n.focus(); try { n.setSelectionRange(pos, pos); } catch(x){} } }, 350); });
+    root.addEventListener('click', function(e){
+      var v = e.target.closest('[data-view]'); if (v){ S.view = v.getAttribute('data-view'); save(); return render(); }
+      var s = e.target.closest('[data-sort]'); if (s){ var p = s.getAttribute('data-sort').split(':'), key = p[0], col = p.slice(1).join(':'), cur = S.sort[key] || []; S.sort[key] = [col, cur[0] === col ? -cur[1] : (key === 'g' && col !== 'k' ? -1 : 1)]; save(); return render(); }
+      var o = e.target.closest('[data-open]'); if (o){ e.preventDefault(); if (typeof viewBill === 'function') viewBill(o.getAttribute('data-open')); return; }
+      var ty = e.target.closest('[data-type]'); if (ty){ S.type = ty.getAttribute('data-type'); S.view = 'detail'; save(); return render(); }
+      var d = e.target.closest('[data-drill]'); if (d){ var val = d.getAttribute('data-drill'), g = S.group;
+        if (g === 'month'){ var r0 = LAST.rows.find(function(r){ return gval(r, 'month') === val; }); if (r0){ var y = +r0.month.slice(0, 4), m = +r0.month.slice(5, 7); S.from = iso(new Date(y, m - 1, 1)); S.to = iso(new Date(y, m, 0)); S.preset = 'custom'; } }
+        else if (g === 'patient' || g === 'cat'){ S.q = val; }
+        else if (['who', 'place'].indexOf(g) >= 0 && /^(Not named|Not stated)$/.test(val)){ S.q = ''; }
+        else S[g] = val;
+        S.view = 'detail'; save(); return render(); }
+      if (e.target.id === 'tl-more'){ S.shown = 1e9; return render(); }
+      if (e.target.id === 'tl-reset'){ var keep = { view: S.view, group: S.group, sort: S.sort }; S = Object.assign(JSON.parse(JSON.stringify(DEF)), keep); var r1 = range(S.preset); S.from = r1.f; S.to = r1.t; save(); return render(); }
+      if (e.target.id === 'tl-xl') return excel();
+      if (e.target.id === 'tl-pr') return printIt();
+    });
+  }
+  function excel(){
+    if (typeof _loadXLSX !== 'function'){ alert('Excel export is not available.'); return; }
+    _loadXLSX(function(){
+      var rows = LAST.rows, wb = XLSX.utils.book_new();
+      function sheet(aoa, name, w){ var ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = w.map(function(x){ return { wch: x }; }); if (aoa.length > 1) ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: aoa.length - 1, c: aoa[0].length - 1 } }) }; XLSX.utils.book_append_sheet(wb, ws, name); }
+      var cs = curs(rows.reduce(function(o, r){ if (r.amt) o[r.cur] = 1; return o; }, {}));
+      var D = [['Date', 'Bill', 'Patient', 'Patient code', 'Type', 'Kind of time', 'Item', 'Person', 'Internal / external', 'Hours', 'Minutes', 'Hours (decimal)', 'Remote / in person', 'Place of visit', 'Region', 'Branch', 'Currency', 'Charged', 'Bill status', 'Invoice / SO', 'Follow-up', 'No time typed']];
+      rows.forEach(function(r){ D.push([r.date, r.no, r.patient, r.code, r.type, r.cat, r.item, r.who, r.side, r.hours, r.mins, hrsDec(r.mins), r.mode, r.place, r.region, r.branch, r.cur, Math.round((r.amt || 0) * 100) / 100, r.status, r.ref, r.fu ? 'Yes' : '', r.noTime ? 'Yes' : '']); });
+      var sum = [['Time & location report', ''], ['Period', (S.from || S.to) ? (S.from || '\u2026') + ' to ' + (S.to || '\u2026') : 'All dates'], ['Made', new Date().toLocaleString('en-GB')], ['', '']];
+      Object.keys(GROUPS).forEach(function(g){
+        if (g === 'patient') return;
+        sum.push([GROUPS[g], 'Entries', 'Bills', 'In Hours (h)', 'Out of Hours (h)', 'Not set (h)', 'Total (h)'].concat(cs.map(function(c){ return 'Charged ' + c; })));
+        groupBy(rows, g).sort(function(a, b){ return g === 'month' ? String(a.month).localeCompare(String(b.month)) : b.mins - a.mins; }).forEach(function(x){ sum.push([x.k, x.n, x.bills.size, hrsDec(x.hrs['In Hours']), hrsDec(x.hrs['Out of Hours']), hrsDec(x.hrs['Not set']), hrsDec(x.mins)].concat(cs.map(function(c){ return Math.round((x.amt[c] || 0) * 100) / 100; }))); });
+        sum.push(['']);
+      });
+      var ws = XLSX.utils.aoa_to_sheet(sum); ws['!cols'] = [28, 9, 7, 12, 14, 11, 10].concat(cs.map(function(){ return 14; })).map(function(x){ return { wch: x }; }); XLSX.utils.book_append_sheet(wb, ws, 'Summary');
+      sheet(D, 'Detail', [11, 7, 22, 10, 10, 22, 30, 18, 11, 12, 8, 9, 16, 24, 20, 8, 8, 12, 12, 14, 9, 10]);
+      XLSX.writeFile(wb, 'Amara time and location ' + new Date().toISOString().slice(0, 10) + '.xlsx');
+    });
+  }
+  function printIt(){
+    var body = document.getElementById('tl'); if (!body) return;
+    var w = window.open('', '_blank'); if (!w){ alert('Allow pop-ups to print.'); return; }
+    var css = Array.from(document.querySelectorAll('style')).map(function(s){ return s.textContent; }).filter(function(t){ return t.indexOf('#tl') >= 0 || t.indexOf(':root{') >= 0; }).join('\n');
+    var clone = body.cloneNode(true); var bar = clone.querySelector('.tl-bar'); if (bar) bar.remove(); var more = clone.querySelector('.tl-more'); if (more) more.remove();
+    var f = []; ['br','side','type','who','hrs','mode','region','place','st','charge','q'].forEach(function(k2){ if (S[k2]) f.push(k2 + ': ' + S[k2]); });
+    w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Amara time and location</title><style>' + css + ' body{background:#fff;font-family:-apple-system,Helvetica,Arial,sans-serif;padding:16px;font-size:11px} #tl .tl-scroll{max-height:none;overflow:visible} #tl th{position:static} #tl .tl-seg{display:none}</style></head><body><h2 style="font-family:Georgia;font-style:italic;font-weight:500;margin:0 0 4px">Time &amp; location</h2><div style="color:#666;margin:0 0 12px">' + E((S.from || S.to) ? dShow(S.from) + ' \u2013 ' + dShow(S.to) : 'All dates') + (f.length ? ' \u00b7 ' + E(f.join(' \u00b7 ')) : '') + '</div>' + clone.outerHTML + '</body></html>');
+    w.document.close(); setTimeout(function(){ try { w.focus(); w.print(); } catch(e){} }, 400);
+  }
+
+  // ── Hook into Reports ───────────────────────────────────────────────────────
+  var prevPage = window.renderReportsPage;
+  window.renderReportsPage = function(){
+    if (typeof _rptSub !== 'undefined' && _rptSub === 'timeloc'){ if (allowed()) return render(); try { _rptSub = 'reports'; } catch(e){} }
+    var r = prevPage.apply(this, arguments);
+    try { if (allowed()){ var nav = document.querySelector('#page-reports .sub-nav'); if (nav && !nav.querySelector('[data-timeloc]')) nav.insertAdjacentHTML('beforeend', '<button class="sub-pill" data-timeloc="1" onclick="rptTab(\'timeloc\')">Time &amp; location</button>'); } } catch(e){}
+    tidyPills();
+    return r;
+  };
+  // one pill per report, in a fixed order: Reports · Accounts · Time & location · Invoice / SO · FOC check
+  function tidyPills(){
+    try {
+      var nav = document.querySelector('#page-reports .sub-nav'); if (!nav) return; var seen = {}, list = [];
+      Array.prototype.slice.call(nav.querySelectorAll('.sub-pill')).forEach(function(b){ var t = b.textContent.trim(); if (seen[t]){ if (b.classList.contains('on')) seen[t].classList.add('on'); b.remove(); return; } seen[t] = b; list.push(b); });
+      ['Reports', 'Accounts', 'Time & location', 'Invoice / SO', 'FOC check'].forEach(function(t){ if (seen[t]) nav.appendChild(seen[t]); });
+    } catch(e){}
+  }
+  window.amaraTimeLocReport = function(){ try { _rptSub = 'timeloc'; } catch(e){} if (typeof showPage === 'function') showPage('reports'); else render(); };
+})();
+</script>
+<!-- /AMARA MODULES: Time & location report -->
+
+<!-- AMARA MODULES: Reports hub (22 Dec). One broad report for admins, replacing the old Revenue / Doctors / Concierge
+     & Nurses / All Bills tiles: Summary cards, View by (patient, team, person, department…), Pivot (like Excel) and the
+     Full list of every billed line and follow-up. One Filter & sort button, saved views, Excel and print. The old page,
+     with its checks, price lists, freeze and backup, moves to "Checks & tools" unchanged. Reads bills only. -->
+<style>
+#rh{padding:4px 2px 30px;--rhn:#021620}
+#rh .rh-top{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+#rh .rh-h{font:italic 500 28px var(--serif);margin:0 10px 0 2px}
+#rh .rh-seg{display:inline-flex;border:1px solid var(--bo2);border-radius:99px;overflow:hidden;background:var(--wh)}
+#rh .rh-seg button{font:600 12px var(--sans);padding:7px 14px;border:0;background:transparent;cursor:pointer;color:var(--mu)}
+#rh .rh-seg button.on{background:var(--rhn);color:#fff}
+#rh .rh-sp{flex:1}
+#rh .rh-b,.rh-pop .rh-b{font:600 12px var(--sans);padding:7px 13px;border-radius:99px;border:1px solid var(--bo2);background:var(--wh);cursor:pointer;color:var(--tx);white-space:nowrap}
+#rh .rh-b.dk,.rh-pop .rh-b.dk{background:var(--rhn);color:#fff;border-color:var(--rhn)}
+#rh .rh-q{font:12px var(--sans);padding:7px 12px;border:1px solid var(--bo2);border-radius:99px;background:#fff;width:210px}
+#rh .rh-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 12px}
+#rh .rh-lbl{font-size:9.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--m2);margin-right:2px}
+#rh .rh-chip{font:500 12px var(--sans);padding:6px 12px;border-radius:99px;border:1px solid var(--bo2);background:var(--wh);cursor:pointer;color:var(--tx)}
+#rh .rh-chip.on{background:var(--rhn);color:#fff;border-color:var(--rhn)}
+#rh .rh-tag{display:inline-flex;align-items:center;gap:5px;font-size:11px;background:var(--ocb,#FCF4E3);color:#7A5418;border-radius:99px;padding:3px 6px 3px 10px}
+#rh .rh-tag button{border:0;background:rgba(0,0,0,.08);border-radius:50%;width:16px;height:16px;line-height:14px;cursor:pointer;font-size:11px;padding:0;color:inherit}
+#rh .rh-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin:0 0 12px}
+#rh .rh-k{background:var(--wh);border:1px solid var(--bo);border-radius:var(--rl);padding:11px 14px;box-shadow:var(--sh)}
+#rh .rh-k span{font-size:9.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--m2)}
+#rh .rh-k b{display:block;font:italic 500 25px var(--serif);line-height:1.15}
+#rh .rh-k b.sm{font:700 15px var(--sans);line-height:1.45;font-style:normal}
+#rh .rh-k small{display:block;font-size:11px;color:var(--mu);margin-top:2px}
+#rh .rh-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px}
+#rh .rh-card{background:var(--wh);border:1px solid var(--bo);border-radius:var(--rl);box-shadow:var(--sh);overflow:hidden;margin:0 0 12px}
+#rh .rh-cards .rh-card{margin:0}
+#rh .rh-ch{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border-bottom:1px solid var(--bo)}
+#rh .rh-ch h3{margin:0;font:italic 500 19px var(--serif)}
+#rh .rh-ch .rh-sp{flex:1}
+#rh .rh-ch a,#rh a.lk{color:var(--oc);font-weight:600;cursor:pointer;text-decoration:none;font-size:12px}
+#rh .rh-bl{padding:8px 14px 12px}
+#rh .rh-li{display:flex;justify-content:space-between;gap:10px;font-size:12px;margin:6px 0 2px}
+#rh .rh-li span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}
+#rh .rh-bar{height:7px;border-radius:4px;background:var(--oc);min-width:2px}
+#rh .rh-scroll{overflow:auto;max-height:72vh}
+#rh table{border-collapse:collapse;width:100%;font-size:12px}
+#rh th{position:sticky;top:0;background:var(--rhn);color:#FBF7EC;text-align:left;font-weight:600;font-size:11px;padding:7px 9px;white-space:nowrap;cursor:pointer;user-select:none;z-index:1}
+#rh th.num,#rh td.num{text-align:right;font-variant-numeric:tabular-nums}
+#rh td{padding:6px 9px;border-bottom:1px solid var(--bo);vertical-align:top}
+#rh tbody tr:hover td{background:rgba(194,138,58,.07)}
+#rh tr.sub td{background:var(--wh2);font-size:11.5px;color:var(--mu)}
+#rh tr.sub td:first-child{padding-left:28px}
+#rh tr.tot td{font-weight:700;background:var(--wh2)!important;border-top:2px solid var(--bo2)}
+#rh td.pv{cursor:pointer}
+#rh td.pv:hover{outline:2px solid var(--oc);outline-offset:-2px}
+#rh .pill{display:inline-block;font-size:10px;font-weight:700;padding:1px 7px;border-radius:99px;white-space:nowrap}
+#rh .pill.fu{background:#EDE4F7;color:#5B3A8C}#rh .pill.ext{background:#FBEEDD;color:#B8661C}#rh .pill.tm{background:#E6EEF5;color:#24527A}
+#rh .muted{color:var(--m2)}
+#rh .rh-note{font-size:11px;color:var(--m2);padding:8px 14px}
+#rh .rh-more{padding:10px;text-align:center}
+.rh-pop{position:fixed;z-index:400;background:var(--wh,#fff);border:1px solid var(--bo2);border-radius:12px;box-shadow:0 10px 32px rgba(0,0,0,.18);padding:10px 14px 14px;width:330px;max-height:calc(100vh - 120px);overflow:auto;font:12px var(--sans)}
+.rh-pop h4{margin:10px 0 6px;font-size:9.5px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--m2)}
+.rh-pop h4:first-child{margin-top:2px}
+.rh-pop label.r{display:flex;align-items:center;gap:8px;margin:5px 0}
+.rh-pop label.r>span{width:105px;flex:none;color:var(--mu)}
+.rh-pop select,.rh-pop input[type=date],.rh-pop input[type=text]{flex:1;min-width:0;font:12px var(--sans);padding:5px 7px;border:1px solid var(--bo2);border-radius:7px;background:#fff}
+.rh-pop .ft{display:flex;gap:8px;justify-content:space-between;margin:12px -14px -14px;padding:10px 14px;position:sticky;bottom:-14px;background:var(--wh,#fff);border-top:1px solid var(--bo)}
+.rh-pop .vw{display:flex;align-items:center;gap:6px;padding:6px 4px;border-radius:7px;cursor:pointer}
+.rh-pop .vw:hover{background:rgba(194,138,58,.1)}
+.rh-pop .vw .x{margin-left:auto;border:0;background:none;cursor:pointer;color:var(--m2)}
+.rh-tools-note{margin:0 0 12px;padding:10px 14px;background:var(--wh2);border:1px solid var(--bo);border-radius:10px;font-size:12px;color:var(--mu)}
+</style>
+<script>
+(function(){
+  'use strict';
+  if (typeof window.renderReportsPage !== 'function') return;
+  var OWNER = 'cm@amarahealthcare.com';
+  function isAdmin(){ try { return !!(window._authProfile && _authProfile.role === 'admin'); } catch(e){ return false; } }
+  function isOwner(){ try { return ((window._authUser && _authUser.email) || '').toLowerCase().trim() === OWNER; } catch(e){ return false; } }
+  var E = function(s){ return typeof esc === 'function' ? esc(s) : String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); };
+  var KEY = 'amara_rh_v1', VKEY = 'amara_rh_views';
+  var DEF = { mode: 'summary', by: 'dept', rows: 'dept', cols: 'month', meas: 'rev', cur: '', preset: 'month', from: '', to: '', basis: 'arr', eq: {}, fu: '', vat: false, q: '', sortBy: 'rev', sortDir: -1, lsort: ['date', -1], shown: 300, open: {} };
+  var S = load();
+  function load(){ var x = null; try { x = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch(e){} var s = Object.assign(JSON.parse(JSON.stringify(DEF)), x || {}); s.shown = 300; s.open = {}; if (s.preset !== 'custom'){ var r = range(s.preset); s.from = r.f; s.to = r.t; } return s; }
+  function save(){ try { var c = Object.assign({}, S); delete c.open; localStorage.setItem(KEY, JSON.stringify(c)); } catch(e){} }
+  function iso(d){ return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
+  function range(p){
+    var n = new Date(), y = n.getFullYear(), m = n.getMonth(), q = Math.floor(m / 3) * 3;
+    return ({ month: { f: iso(new Date(y, m, 1)), t: iso(new Date(y, m + 1, 0)) }, lmonth: { f: iso(new Date(y, m - 1, 1)), t: iso(new Date(y, m, 0)) },
+      quarter: { f: iso(new Date(y, q, 1)), t: iso(new Date(y, q + 3, 0)) }, lquarter: { f: iso(new Date(y, q - 3, 1)), t: iso(new Date(y, q, 0)) },
+      m12: { f: iso(new Date(y, m - 11, 1)), t: iso(new Date(y, m + 1, 0)) },
+      year: { f: iso(new Date(y, 0, 1)), t: iso(new Date(y, 11, 31)) }, lyear: { f: iso(new Date(y - 1, 0, 1)), t: iso(new Date(y - 1, 11, 31)) } })[p] || { f: '', t: '' };
+  }
+  var PRESETS = [['month','This month'],['lmonth','Last month'],['quarter','This quarter'],['lquarter','Last quarter'],['m12','Last 12 months'],['year','This year'],['lyear','Last year'],['all','All time'],['custom','Custom dates']];
+  var MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  function dShow(d){ var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d || '')); return m ? (+m[3]) + ' ' + MON[+m[2] - 1] + ' ' + m[1] : '\u2014'; }
+  function mShow(ym){ var m = /^(\d{4})-(\d{2})/.exec(String(ym || '')); return m ? MON[+m[2] - 1] + ' ' + m[1] : '\u2014'; }
+  function hm(m){ m = Math.round(m || 0); var h = Math.floor(m / 60), r = m % 60; return h + ':' + (r < 10 ? '0' : '') + r; }
+  function money(n, c){ n = Math.round((n || 0) * 100) / 100; return (c ? c + ' ' : '') + n.toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 2 }); }
+  function curs(o){ return Object.keys(o || {}).filter(function(c){ return Math.abs(o[c]) >= 0.005; }).sort(function(a, b){ return a === 'AED' ? -1 : b === 'AED' ? 1 : a.localeCompare(b); }); }
+  function totText(o, sep){ var l = curs(o); return l.length ? l.map(function(c){ return money(o[c], c); }).join(sep || '<br>') : '<span class="muted">\u2014</span>'; }
+  function add(o, k, v){ o[k] = (o[k] || 0) + (v || 0); }
+  function label(n){ try { return typeof pLabel === 'function' ? pLabel(n) : n; } catch(e){ return n; } }
+
+  // ── rows: every billed line (main bill and follow-ups) + time typed with no charge ──
+  var DEPT = { 'Consultation': 'Doctors', 'Physician admin time': 'Doctors', 'Concierge coordination': 'Concierge', 'Medication admin time': 'Concierge', 'Medication': 'Medication',
+    'Nurse visit': 'Nursing', 'Phlebotomy': 'Nursing', 'Procedures': 'Nursing', 'Lab work': 'Lab & imaging', 'Imaging': 'Lab & imaging', 'Referral': 'Referrals', 'Courier': 'Courier',
+    'Settlement markup': 'Fees & settlement', 'VAT': 'VAT', 'Discount': 'Discounts', 'Goodwill': 'Discounts' };
+  function deptOf(cat){ return DEPT[cat] || 'Other'; }
+  function regionOf(br, al){ var a = String(al || '').trim(); a = /^int/i.test(a) ? 'International' : /^(local|inside)/i.test(a) ? 'Local' : /^outside/i.test(a) ? 'Outside UAE' : a; return (br || 'UAE') + (a ? ' \u00b7 ' + a : ''); }
+  var CACHE = { sig: '', rows: [] };
+  function allRows(){
+    var B = (Array.isArray(window.bills) ? window.bills : []), sig = B.length + '|' + B.reduce(function(s, b){ var u = b && b.updatedAt || ''; return u > s ? u : s; }, '');
+    if (CACHE.sig === sig && CACHE.rows.length) return CACHE.rows;
+    var mf = window.amaraBillModel, lc = window.amaraBillCat, out = []; if (typeof mf !== 'function') return out;
+    B.forEach(function(b){
+      if (!b || b._isQuote) return; var m; try { m = mf(b); } catch(e){ return; }
+      var inv = m.inv ? 'Invoiced' : m.so ? 'SO only' : 'Not invoiced', covered = new Set(), fuWho = {};
+      m.times.forEach(function(t){ if (t.fu && fuWho[t.fuIdx] == null) fuWho[t.fuIdx] = t; });
+      m.lines.forEach(function(l){ if (l.tref) covered.add(l.tref); if (l.fu && l.fuIdx != null) m.times.forEach(function(t){ if (t.fu && t.fuIdx === l.fuIdx) covered.add(t); }); });
+      var base = { id: m.id, no: m.no, patient: label(m.patient), code: m.code, team: m.by || 'Not set', branch: m.branch, status: m.status, inv: inv, ref: m.inv || m.so || '', ri: m.ri || 'None', created: m.created };
+      m.lines.forEach(function(l){
+        var cat = l.cat, t = l.tref || (l.fu ? fuWho[l.fuIdx] : null);
+        if (l.fu){ var sub = typeof lc === 'function' ? lc({ label: String(l.label || '').replace(/^Follow-up\s*[\u2014-]\s*/, '') }) : 'Other'; if (sub === 'Other' && t) sub = t.cat; cat = sub === 'Follow-up' ? 'Other' : sub; }
+        var dept = deptOf(cat); if (dept === 'Other' && t){ dept = deptOf(t.cat); }
+        out.push(Object.assign({}, base, { kind: 'line', date: l.date || m.arr, dept: dept, item: l.label, desc: l.desc || '', amt: +l.amt || 0, cur: l.cur || 'AED', vat: !!l.tax,
+          mins: (l.tref || l.fu) ? (l.mins || 0) : 0, hours: l.hours || (t && t.hours) || '', person: (t && t.who) || (dept === 'Concierge' ? m.by : '') || 'Not named',
+          side: (l.ext || (t && t.ext)) ? 'External' : 'Internal', region: regionOf(m.branch, t && t.al), place: (t && t.place) || '', fu: l.fu ? 'Follow-up' : 'Main bill', fuKey: l.fu ? m.id + '#' + l.fuIdx : '' }));
+      });
+      m.times.forEach(function(t){
+        if (covered.has(t)) return;
+        var dept = deptOf(t.cat === 'Medication admin time' ? 'Concierge coordination' : t.cat);
+        out.push(Object.assign({}, base, { kind: 'time', date: t.date || m.arr, dept: dept, item: t.item || t.cat, desc: ({ dur: 'Time spent', adh: 'Concierge time', padh: 'Physician admin time' })[t.field] || t.field || '', amt: 0, cur: '', vat: false, mins: t.mins || 0, hours: t.hours || '',
+          person: t.who || (dept === 'Concierge' ? m.by : '') || 'Not named', side: t.ext ? 'External' : 'Internal', region: regionOf(m.branch, t.al), place: t.place || '', fu: t.fu ? 'Follow-up' : 'Main bill', fuKey: t.fu ? m.id + '#' + t.fuIdx : '' }));
+      });
+    });
+    out.forEach(function(r){ r.month = String(r.date || '').slice(0, 7); if (!r.hours) r.hours = r.mins ? 'Not set' : ''; });
+    CACHE = { sig: sig, rows: out }; return out;
+  }
+  var DIMS = { patient: 'Patient', team: 'Team (billed by)', person: 'Person (did the work)', dept: 'Department', region: 'Location', place: 'Place of visit', branch: 'Branch', month: 'Month', status: 'Bill status', inv: 'Invoice state', ri: 'Rolling invoice', side: 'Internal / external', fu: 'Follow-up or main bill', hours: 'In / Out of Hours' };
+  var CHIPS = ['patient', 'team', 'person', 'dept', 'region', 'month', 'branch', 'place', 'inv', 'fu'];
+  var MEAS = { rev: 'Revenue', mins: 'Hours', bills: 'Bills', pats: 'Patients', fus: 'Follow-ups' };
+  function dval(r, d){ var v = r[d]; if (d === 'month') return v || ''; return v == null || v === '' ? (d === 'place' ? 'Not stated' : d === 'hours' ? 'No time' : '\u2014') : v; }
+  function dshow(d, v){ return d === 'month' ? mShow(v) : v; }
+  function ok(r, skip){
+    var dt = S.basis === 'created' ? r.created : r.date;
+    if (S.from && (!dt || dt < S.from)) return false; if (S.to && (!dt || dt > S.to)) return false;
+    if (!S.vat && r.vat) return false;
+    for (var k in S.eq){ if (k !== skip && S.eq[k] !== '' && S.eq[k] != null && String(dval(r, k)) !== String(S.eq[k])) return false; }
+    if (S.q){ var q = S.q.toLowerCase(); if ([r.no, r.patient, r.code, r.person, r.team, r.item, r.desc, r.place, r.ref].join(' ').toLowerCase().indexOf(q) < 0) return false; }
+    return true;
+  }
+  function agg(rows){ var a = { rev: {}, vat: {}, mins: 0, bills: new Set(), pats: new Set(), fus: new Set(), n: 0, fuRev: {} }; rows.forEach(function(r){ a.n++; if (r.vat) add(a.vat, r.cur, r.amt); else if (r.amt) add(a.rev, r.cur, r.amt); a.mins += r.mins; a.bills.add(r.id); a.pats.add(r.patient); if (r.fuKey){ a.fus.add(r.fuKey); if (r.amt && !r.vat) add(a.fuRev, r.cur, r.amt); } }); return a; }
+  function mainCur(rows){ if (S.cur) return S.cur; var c = {}; rows.forEach(function(r){ if (r.amt && !r.vat) add(c, r.cur, Math.abs(r.amt)); }); var k = Object.keys(c).sort(function(a, b){ return c[b] - c[a]; }); return k[0] || 'AED'; }
+  function mval(a, meas, cur){ if (meas === 'rev') return a.rev[cur] || 0; if (meas === 'mins') return a.mins; return a[meas].size; }
+  function mshow(v, meas, cur){ if (meas === 'rev') return v ? money(v) : '<span class="muted">\u2014</span>'; if (meas === 'mins') return v ? hm(v) : '<span class="muted">\u2014</span>'; return v || '<span class="muted">\u2014</span>'; }
+  function group(rows, d){ var o = {}; rows.forEach(function(r){ var k = dval(r, d); (o[k] || (o[k] = [])).push(r); }); return Object.keys(o).map(function(k){ return { k: k, rows: o[k], a: agg(o[k]) }; }); }
+  function uniq(rows, d){ return Array.from(new Set(rows.map(function(r){ return dval(r, d); }))).filter(function(x){ return x !== ''; }).sort(function(a, b){ return d === 'month' ? String(b).localeCompare(String(a)) : String(a).localeCompare(String(b)); }); }
+
+  // ── page ────────────────────────────────────────────────────────────────────
+  var LAST = { rows: [], all: [] };
+  function render(){
+    var pg = document.getElementById('page-reports'); if (!pg) return;
+    var all = allRows(), rows = all.filter(function(r){ return ok(r); }); LAST = { rows: rows, all: all };
+    var nf = Object.keys(S.eq).filter(function(k){ return S.eq[k] !== '' && S.eq[k] != null; }).length + (S.basis === 'created' ? 1 : 0) + (S.vat ? 1 : 0);
+    var per = (PRESETS.find(function(p){ return p[0] === S.preset; }) || [0, ''])[1];
+    var h = '<div id="rh"><div class="rh-top"><span class="rh-h">Reports</span><div class="rh-seg">' +
+      [['summary','Summary'],['viewby','View by'],['pivot','Pivot'],['list','Full list']].map(function(m){ return '<button data-mode="' + m[0] + '" class="' + (S.mode === m[0] ? 'on' : '') + '">' + m[1] + '</button>'; }).join('') +
+      '</div><span class="rh-sp"></span><button class="rh-b' + (nf || S.preset !== 'all' ? ' dk' : '') + '" id="rh-fs">\u26b2 ' + E(per) + (S.preset === 'custom' ? ' ' + E(dShow(S.from) + ' \u2013 ' + dShow(S.to)) : '') + ' \u00b7 Filter &amp; sort' + (nf ? ' \u00b7 ' + nf : '') + '</button>' +
+      '<input class="rh-q" id="rh-q" type="search" placeholder="Search bill, patient, person, item\u2026" value="' + E(S.q) + '">' +
+      '<button class="rh-b" id="rh-views">\u2605 Views \u25be</button><button class="rh-b" id="rh-pr">Print</button><button class="rh-b dk" id="rh-xl">\u2193 Excel</button></div>';
+    var tags = Object.keys(S.eq).filter(function(k){ return S.eq[k] !== '' && S.eq[k] != null; });
+    if (tags.length) h += '<div class="rh-chips"><span class="rh-lbl">Filtered</span>' + tags.map(function(k){ return '<span class="rh-tag">' + E(DIMS[k] || k) + ': <b>' + E(dshow(k, S.eq[k])) + '</b><button data-untag="' + k + '" title="Remove">\u00d7</button></span>'; }).join('') + '<a class="lk" id="rh-clear" style="margin-left:6px">Clear all</a></div>';
+    h += kpis(rows);
+    if (S.mode === 'summary') h += summary(rows);
+    else if (S.mode === 'viewby') h += viewby(rows);
+    else if (S.mode === 'pivot') h += pivot(rows);
+    else h += list(rows);
+    h += '</div>';
+    pg.innerHTML = h; setNav('reports'); wire(pg);
+  }
+  function kpis(rows){
+    var a = agg(rows), fuN = a.fus.size, noFee = 0, seenFu = {};
+    rows.forEach(function(r){ if (r.fuKey && !seenFu[r.fuKey]) seenFu[r.fuKey] = { amt: 0 }; if (r.fuKey && !r.vat) seenFu[r.fuKey].amt += r.amt; });
+    Object.keys(seenFu).forEach(function(k){ if (!(seenFu[k].amt > 0)) noFee++; });
+    return '<div class="rh-kpis">' +
+      '<div class="rh-k"><span>Revenue' + (S.vat ? ' (with VAT)' : ' (before VAT)') + '</span><b class="sm">' + totText(a.rev) + '</b></div>' +
+      '<div class="rh-k"><span>VAT</span><b class="sm">' + (S.vat ? totText(a.vat) : '<a class="lk" id="rh-vaton">Include VAT</a>') + '</b></div>' +
+      '<div class="rh-k"><span>Hours</span><b>' + hm(a.mins) + '</b><small>' + (Math.round(a.mins / 60 * 10) / 10) + ' hours</small></div>' +
+      '<div class="rh-k"><span>Bills \u00b7 patients</span><b>' + a.bills.size + ' \u00b7 ' + a.pats.size + '</b></div>' +
+      '<div class="rh-k"><span>Follow-ups</span><b>' + fuN + '</b><small>' + (curs(a.fuRev).length ? totText(a.fuRev, ' \u00b7 ') : 'no fees') + (noFee ? ' \u00b7 <span style="color:#963030;font-weight:700">' + noFee + ' not charged</span>' : '') + '</small></div></div>';
+  }
+  function curSel(rows){ var cs = curs(agg(rows).rev); if (cs.length < 2 && !S.cur) return ''; var c = mainCur(rows); return '<label class="rh-lbl" style="display:inline-flex;gap:6px;align-items:center">Currency <select data-set="cur" style="font:12px var(--sans);padding:3px 6px;border-radius:7px;border:1px solid var(--bo2)">' + cs.concat(S.cur && cs.indexOf(S.cur) < 0 ? [S.cur] : []).map(function(x){ return '<option' + (x === c ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></label>'; }
+  function card(title, d, rows, meas, n, note){
+    var cur = mainCur(rows), G = group(rows, d).map(function(g){ g.v = mval(g.a, meas, cur); return g; }).filter(function(g){ return g.v; });
+    G.sort(function(a, b){ return d === 'month' ? String(a.k).localeCompare(String(b.k)) : b.v - a.v; });
+    if (d === 'month') G = G.slice(-12); var top = d === 'month' ? G : G.slice(0, n || 6), max = Math.max.apply(null, top.map(function(g){ return Math.abs(g.v); }).concat([1]));
+    return '<div class="rh-card"><div class="rh-ch"><h3>' + E(title) + '</h3><span class="rh-sp"></span><a data-openby="' + d + '" data-meas="' + meas + '">Open \u2192</a></div><div class="rh-bl">' +
+      (top.length ? top.map(function(g){ return '<div class="rh-li"><span><a class="lk" style="font-weight:500;color:var(--tx)" data-drill="' + d + '" data-val="' + E(g.k) + '">' + E(dshow(d, g.k)) + '</a></span><span>' + (meas === 'rev' ? money(g.v, cur) : meas === 'mins' ? hm(g.v) : g.v) + '</span></div><div class="rh-bar" style="width:' + Math.round(Math.abs(g.v) / max * 100) + '%"></div>'; }).join('') : '<div class="muted" style="padding:6px 0">Nothing in this period.</div>') +
+      (G.length > top.length ? '<div class="muted" style="font-size:11px;margin-top:6px">+ ' + (G.length - top.length) + ' more</div>' : '') + (note ? '<div class="muted" style="font-size:11px;margin-top:6px">' + note + '</div>' : '') + '</div></div>';
+  }
+  function summary(rows){
+    var cur = mainCur(rows), money2 = rows.filter(function(r){ return !r.vat; });
+    var fus = {}; rows.forEach(function(r){ if (!r.fuKey) return; var f = fus[r.fuKey] || (fus[r.fuKey] = { id: r.id, no: r.no, patient: r.patient, date: r.date, item: r.item, amt: {} }); if (!r.vat && r.amt) add(f.amt, r.cur, r.amt); });
+    var fl = Object.keys(fus).map(function(k){ return fus[k]; }).sort(function(a, b){ return String(b.date).localeCompare(String(a.date)); });
+    var notCh = fl.filter(function(f){ return !curs(f.amt).length; });
+    var fuCard = '<div class="rh-card"><div class="rh-ch"><h3>Follow-ups</h3><span class="rh-sp"></span><a data-fuopen="1">Open all \u2192</a></div><div class="rh-bl">' +
+      (fl.length ? '<div class="rh-li"><span>' + fl.length + ' follow-up' + (fl.length === 1 ? '' : 's') + ' in this period</span><span>' + totText(agg(rows.filter(function(r){ return r.fuKey; })).rev, ' \u00b7 ') + '</span></div>' +
+        (notCh.length ? '<div class="rh-li" style="color:#963030;font-weight:700"><span>\u26a0 ' + notCh.length + ' not charged</span><span><a class="lk" data-funone="1">See them</a></span></div>' : '') +
+        fl.slice(0, 5).map(function(f){ return '<div class="rh-li"><span><a class="lk" data-open="' + E(f.id) + '">' + E(f.no) + '</a> ' + E(f.patient) + ' <span class="muted">' + E(dShow(f.date)) + '</span></span><span>' + (curs(f.amt).length ? totText(f.amt, ' \u00b7 ') : '<span style="color:#963030">not charged</span>') + '</span></div>'; }).join('')
+        : '<div class="muted" style="padding:6px 0">No follow-ups in this period.</div>') + '</div></div>';
+    return '<div style="display:flex;justify-content:flex-end;margin:-4px 0 8px">' + curSel(money2) + '</div><div class="rh-cards">' +
+      card('Revenue by department', 'dept', money2, 'rev', 8) + card('Top patients', 'patient', money2, 'rev', 6) + card('By team (billed by)', 'team', money2, 'rev', 6) +
+      card('Hours by person', 'person', rows, 'mins', 6, 'Who did the work: doctors, nurses and concierge time') + card('By location', 'region', money2, 'rev', 6) + card('Monthly revenue', 'month', money2, 'rev', 12) +
+      fuCard + card('Internal and external', 'side', money2, 'rev', 2) + card('Invoice state', 'inv', money2, 'rev', 3, 'Payments and chasing are in Accounts') +
+      '</div>';
+  }
+  function viewby(rows){
+    var d = S.by, G = group(rows, d), cs = curs(agg(rows.filter(function(r){ return !r.vat; })).rev);
+    var key = function(g){ var c = S.sortBy; if (c === 'name') return d === 'month' ? g.k : String(dshow(d, g.k)).toLowerCase(); if (c === 'rev') return g.a.rev[mainCur(rows)] || 0; if (c.indexOf('rev:') === 0) return g.a.rev[c.slice(4)] || 0; if (c === 'mins') return g.a.mins; return g.a[c] ? g.a[c].size : 0; };
+    G.sort(function(a, b){ var x = key(a), y = key(b); return (typeof x === 'string' ? x.localeCompare(y) : x - y) * S.sortDir; });
+    var max = Math.max.apply(null, G.map(function(g){ return g.a.mins; }).concat([1]));
+    var h = '<div class="rh-chips"><span class="rh-lbl">View by</span>' + CHIPS.map(function(c){ return '<button class="rh-chip' + (S.by === c ? ' on' : '') + '" data-by="' + c + '">' + E(DIMS[c].replace(/ \(.*\)/, '')) + '</button>'; }).join('') + '</div>';
+    var th = function(c, l, num){ var on = S.sortBy === c; return '<th class="' + (num ? 'num' : '') + '" data-gsort="' + c + '">' + l + (on ? (S.sortDir > 0 ? ' \u25b2' : ' \u25bc') : '') + '</th>'; };
+    h += '<div class="rh-card"><div class="rh-ch"><h3>By ' + E(DIMS[d].toLowerCase()) + '</h3><span class="rh-sp"></span><span class="muted" style="font-size:11px">\u25b8 opens the bills \u00b7 click a name to filter by it</span></div><div class="rh-scroll"><table><thead><tr>' +
+      th('name', DIMS[d]) + th('bills', 'Bills', 1) + th('pats', 'Patients', 1) + th('fus', 'Follow-ups', 1) + th('mins', 'Hours', 1) + '<th style="width:12%"></th>' + cs.map(function(c){ return th('rev:' + c, 'Revenue ' + c, 1); }).join('') + '</tr></thead><tbody>';
+    G.forEach(function(g){
+      var open = !!S.open[g.k];
+      h += '<tr><td><a class="lk" data-tog="' + E(g.k) + '" style="color:var(--m2);margin-right:6px">' + (open ? '\u25be' : '\u25b8') + '</a><a class="lk" style="color:var(--tx);font-weight:600" data-drill="' + d + '" data-val="' + E(g.k) + '">' + E(dshow(d, g.k)) + '</a></td><td class="num">' + g.a.bills.size + '</td><td class="num">' + g.a.pats.size + '</td><td class="num">' + (g.a.fus.size || '<span class="muted">\u2014</span>') + '</td><td class="num">' + (g.a.mins ? hm(g.a.mins) : '<span class="muted">\u2014</span>') + '</td><td><div class="rh-bar" style="width:' + Math.round(g.a.mins / max * 100) + '%;background:#8FA9BC"></div></td>' + cs.map(function(c){ return '<td class="num">' + (g.a.rev[c] ? money(g.a.rev[c]) : '<span class="muted">\u2014</span>') + '</td>'; }).join('') + '</tr>';
+      if (open){
+        var byBill = {}; g.rows.forEach(function(r){ (byBill[r.id] || (byBill[r.id] = [])).push(r); });
+        Object.keys(byBill).map(function(id){ return byBill[id]; }).sort(function(a, b){ return String(b[0].date).localeCompare(String(a[0].date)); }).forEach(function(br){
+          var a = agg(br), r0 = br[0], items = Array.from(new Set(br.map(function(r){ return r.dept; }))).join(', ');
+          h += '<tr class="sub"><td><a class="lk" data-open="' + E(r0.id) + '">' + E(r0.no) + '</a> \u00b7 ' + E(dShow(r0.date)) + ' \u00b7 ' + E(r0.patient) + ' \u00b7 ' + E(items) + (a.fus.size ? ' <span class="pill fu">' + a.fus.size + ' follow-up' + (a.fus.size > 1 ? 's' : '') + '</span>' : '') + '</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">' + (a.mins ? hm(a.mins) : '') + '</td><td></td>' + cs.map(function(c){ return '<td class="num">' + (a.rev[c] ? money(a.rev[c]) : '') + '</td>'; }).join('') + '</tr>';
+        });
+      }
+    });
+    var T = agg(rows);
+    h += '<tr class="tot"><td>Total \u00b7 ' + G.length + '</td><td class="num">' + T.bills.size + '</td><td class="num">' + T.pats.size + '</td><td class="num">' + T.fus.size + '</td><td class="num">' + hm(T.mins) + '</td><td></td>' + cs.map(function(c){ return '<td class="num">' + money(T.rev[c]) + '</td>'; }).join('') + '</tr></tbody></table></div>' + (G.length ? '' : '<div class="rh-note">Nothing matches these filters.</div>') + '</div>';
+    return h;
+  }
+  function pivot(rows){
+    var R = S.rows, C = S.cols, M = S.meas, cur = mainCur(rows), src = rows.filter(function(r){ return M !== 'rev' || (r.cur === cur && !r.vat); });
+    var dsel = function(k, v){ return '<select data-set="' + k + '" style="font:12px var(--sans);padding:5px 8px;border-radius:99px;border:1px solid var(--bo2);background:var(--wh)">' + Object.keys(DIMS).map(function(d){ return '<option value="' + d + '"' + (v === d ? ' selected' : '') + '>' + E(DIMS[d]) + '</option>'; }).join('') + '</select>'; };
+    var h = '<div class="rh-chips"><span class="rh-lbl">Rows</span>' + dsel('rows', R) + '<span class="rh-lbl" style="margin-left:8px">Columns</span>' + dsel('cols', C) + '<span class="rh-lbl" style="margin-left:8px">Show</span><select data-set="meas" style="font:12px var(--sans);padding:5px 8px;border-radius:99px;border:1px solid var(--bo2);background:var(--wh)">' + Object.keys(MEAS).map(function(m){ return '<option value="' + m + '"' + (M === m ? ' selected' : '') + '>' + MEAS[m] + '</option>'; }).join('') + '</select>' + (M === 'rev' ? '<span style="margin-left:8px">' + (curSel(rows) || '<span class="muted" style="font-size:11px">in ' + cur + '</span>') + '</span>' : '') + '</div>';
+    var rg = group(src, R), cg = group(src, C);
+    cg.forEach(function(g){ g.v = mval(g.a, M, cur); }); rg.forEach(function(g){ g.v = mval(g.a, M, cur); });
+    if (C === 'month') cg.sort(function(a, b){ return String(a.k).localeCompare(String(b.k)); }); else cg.sort(function(a, b){ return b.v - a.v; });
+    if (R === 'month') rg.sort(function(a, b){ return String(a.k).localeCompare(String(b.k)); }); else rg.sort(function(a, b){ return b.v - a.v; });
+    var other = null; if (cg.length > 14 && C !== 'month'){ var rest = cg.slice(13); cg = cg.slice(0, 13); other = new Set(rest.map(function(g){ return g.k; })); }
+    var cols = cg.map(function(g){ return g.k; }); if (other) cols.push('__other');
+    h += '<div class="rh-card"><div class="rh-ch"><h3>' + E(MEAS[M]) + ': ' + E(DIMS[R].toLowerCase()) + ' \u00d7 ' + E(DIMS[C].toLowerCase()) + '</h3><span class="rh-sp"></span><span class="muted" style="font-size:11px">Click a number to see its lines</span></div><div class="rh-scroll"><table><thead><tr><th>' + E(DIMS[R]) + '</th>' + cols.map(function(k){ return '<th class="num">' + (k === '__other' ? 'Others' : E(dshow(C, k))) + '</th>'; }).join('') + '<th class="num">Total</th></tr></thead><tbody>';
+    rg.forEach(function(g){
+      var cells = {}; g.rows.forEach(function(r){ var k = dval(r, C); if (other && other.has(k)) k = '__other'; (cells[k] || (cells[k] = [])).push(r); });
+      h += '<tr><td><b>' + E(dshow(R, g.k)) + '</b></td>' + cols.map(function(k){ var rr = cells[k]; var v = rr ? mval(agg(rr), M, cur) : 0; return '<td class="num' + (v && k !== '__other' ? ' pv' : '') + '"' + (v && k !== '__other' ? ' data-pr="' + E(g.k) + '" data-pc="' + E(k) + '"' : '') + '>' + mshow(v, M, cur) + '</td>'; }).join('') + '<td class="num"><b>' + mshow(g.v, M, cur) + '</b></td></tr>';
+    });
+    var T = agg(src);
+    h += '<tr class="tot"><td>Total</td>' + cols.map(function(k){ var rr = k === '__other' ? src.filter(function(r){ return other.has(dval(r, C)); }) : (cg.find(function(g){ return g.k === k; }) || { rows: [] }).rows; return '<td class="num">' + mshow(mval(agg(rr), M, cur), M, cur) + '</td>'; }).join('') + '<td class="num">' + mshow(mval(T, M, cur), M, cur) + '</td></tr></tbody></table></div>' + (rg.length ? '' : '<div class="rh-note">Nothing matches these filters.</div>') + '</div>';
+    return h;
+  }
+  var LCOLS = [['date','Date'],['no','Bill'],['patient','Patient'],['dept','Department'],['item','Item'],['person','Person'],['team','Team'],['region','Location'],['place','Place'],['hours','Hours'],['mins','Time',1],['amt','Amount',1],['status','Status'],['ref','Invoice / SO']];
+  function list(rows){
+    var c = S.lsort[0], dir = S.lsort[1] || 1;
+    rows = rows.slice().sort(function(a, b){ var x = a[c], y = b[c]; if (typeof x === 'number' || typeof y === 'number') return ((x || 0) - (y || 0)) * dir; return String(x || '').localeCompare(String(y || '')) * dir; });
+    var shown = rows.slice(0, S.shown);
+    var h = '<div class="rh-card"><div class="rh-ch"><h3>Every line</h3><span class="rh-sp"></span><span class="muted" style="font-size:11px">Main bill lines, follow-ups and time typed without a charge \u00b7 click a column to sort</span></div><div class="rh-scroll"><table><thead><tr>' +
+      LCOLS.map(function(x){ var on = c === x[0]; return '<th class="' + (x[2] ? 'num' : '') + '" data-lsort="' + x[0] + '">' + x[1] + (on ? (dir > 0 ? ' \u25b2' : ' \u25bc') : '') + '</th>'; }).join('') + '</tr></thead><tbody>';
+    shown.forEach(function(r){
+      h += '<tr><td style="white-space:nowrap">' + E(dShow(r.date)) + '</td><td><a class="lk" data-open="' + E(r.id) + '">' + E(r.no) + '</a></td><td>' + E(r.patient) + '</td><td>' + E(r.dept) + '</td><td>' + (r.fuKey ? '<span class="pill fu">Follow-up</span> ' : '') + (r.kind === 'time' ? '<span class="pill tm">Time, not charged</span> ' : '') + (r.side === 'External' ? '<span class="pill ext">External</span> ' : '') + E(r.item) + (r.desc ? '<div class="muted" style="font-size:11px">' + E(String(r.desc).slice(0, 120)) + '</div>' : '') + '</td><td>' + E(r.person) + '</td><td>' + E(r.team) + '</td><td>' + E(r.region) + '</td><td>' + E(r.place || '\u2014') + '</td><td>' + E(r.hours || '\u2014') + '</td><td class="num">' + (r.mins ? hm(r.mins) : '<span class="muted">\u2014</span>') + '</td><td class="num" style="white-space:nowrap">' + (r.amt ? money(r.amt, r.cur) : '<span class="muted">\u2014</span>') + '</td><td>' + E(r.status) + '</td><td>' + E(r.ref || '\u2014') + '</td></tr>';
+    });
+    h += '</tbody></table></div>' + (rows.length > S.shown ? '<div class="rh-more"><button class="rh-b" id="rh-more">Show all ' + rows.length + ' lines</button></div>' : '') + (rows.length ? '' : '<div class="rh-note">Nothing matches these filters.</div>') + '</div>';
+    return h;
+  }
+
+  // ── Filter & sort / Views popovers ──────────────────────────────────────────
+  var pop = null;
+  function closePop(){ if (pop){ pop.remove(); pop = null; } }
+  function place(el, btn){ var r = btn.getBoundingClientRect(), top = Math.min(r.bottom + 6, window.innerHeight - 200); el.style.top = top + 'px'; el.style.maxHeight = (window.innerHeight - top - 12) + 'px'; el.style.left = Math.max(8, Math.min(window.innerWidth - 345, r.right - 330)) + 'px'; }
+  function openFilter(btn){
+    closePop(); var all = LAST.all; pop = document.createElement('div'); pop.className = 'rh-pop';
+    var sel = function(d){ var vals = uniq(all.filter(function(r){ return ok(r, d); }), d); var cur = S.eq[d] || ''; if (cur && vals.indexOf(cur) < 0) vals.unshift(cur); return '<label class="r"><span>' + E(DIMS[d]) + '</span><select data-eq="' + d + '"><option value="">All</option>' + vals.map(function(v){ return '<option value="' + E(v) + '"' + (String(v) === String(cur) ? ' selected' : '') + '>' + E(dshow(d, v)) + '</option>'; }).join('') + '</select></label>'; };
+    var sortOpts = [['rev','Revenue'],['mins','Hours'],['bills','Bills'],['pats','Patients'],['fus','Follow-ups'],['name','Name / date']];
+    pop.innerHTML = '<h4>Period</h4><label class="r"><span>Period</span><select data-f="preset">' + PRESETS.map(function(p){ return '<option value="' + p[0] + '"' + (S.preset === p[0] ? ' selected' : '') + '>' + p[1] + '</option>'; }).join('') + '</select></label>' +
+      '<label class="r"><span>From</span><input type="date" data-f="from" value="' + E(S.from) + '"></label><label class="r"><span>To</span><input type="date" data-f="to" value="' + E(S.to) + '"></label>' +
+      '<label class="r"><span>Dates are</span><select data-f="basis"><option value="arr"' + (S.basis === 'arr' ? ' selected' : '') + '>Arrangement / follow-up date</option><option value="created"' + (S.basis === 'created' ? ' selected' : '') + '>Bill created date</option></select></label>' +
+      '<h4>Filter</h4>' + ['dept', 'team', 'person', 'patient', 'branch', 'region', 'place', 'side', 'fu', 'status', 'inv', 'ri', 'hours'].map(sel).join('') +
+      '<label class="r"><span>VAT</span><select data-f="vat"><option value="">Leave VAT out</option><option value="1"' + (S.vat ? ' selected' : '') + '>Include VAT</option></select></label>' +
+      '<h4>Sort (View by)</h4><label class="r"><span>Sort by</span><select data-f="sortBy">' + sortOpts.map(function(o){ return '<option value="' + o[0] + '"' + (S.sortBy === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
+      '<label class="r"><span>Order</span><select data-f="sortDir"><option value="-1"' + (S.sortDir < 0 ? ' selected' : '') + '>Highest / latest first</option><option value="1"' + (S.sortDir > 0 ? ' selected' : '') + '>Lowest / A\u2013Z first</option></select></label>' +
+      '<div class="ft"><button class="rh-b" data-pop="clear">Clear filters</button><button class="rh-b dk" data-pop="close">Done</button></div>';
+    document.body.appendChild(pop); place(pop, btn);
+    pop.addEventListener('change', function(e){
+      var t = e.target, d = t.getAttribute('data-eq'), f = t.getAttribute('data-f');
+      if (d){ if (t.value) S.eq[d] = t.value; else delete S.eq[d]; }
+      if (f === 'preset'){ S.preset = t.value; if (S.preset !== 'custom'){ var r = range(S.preset); S.from = r.f; S.to = r.t; } }
+      else if (f === 'from' || f === 'to'){ S[f] = t.value; S.preset = 'custom'; }
+      else if (f === 'vat') S.vat = !!t.value; else if (f === 'sortDir') S.sortDir = +t.value; else if (f) S[f] = t.value;
+      S.shown = 300; save(); render(); var nb = document.getElementById('rh-fs'); if (nb) openFilter(nb);
+    });
+    pop.addEventListener('click', function(e){ var a = e.target.getAttribute('data-pop'); if (a === 'close') closePop(); if (a === 'clear'){ S.eq = {}; S.basis = 'arr'; S.vat = false; save(); closePop(); render(); } });
+  }
+  function views(){ try { return JSON.parse(localStorage.getItem(VKEY) || '[]'); } catch(e){ return []; } }
+  var BUILTIN = [
+    ['CFO summary \u00b7 this month', { mode: 'summary', preset: 'month', eq: {} }],
+    ['Department \u00d7 month \u00b7 last 12 months', { mode: 'pivot', rows: 'dept', cols: 'month', meas: 'rev', preset: 'm12', eq: {} }],
+    ['Per patient', { mode: 'viewby', by: 'patient', sortBy: 'rev', sortDir: -1 }],
+    ['Per team (billed by)', { mode: 'viewby', by: 'team', sortBy: 'rev', sortDir: -1 }],
+    ['Hours by person (who did the work)', { mode: 'viewby', by: 'person', sortBy: 'mins', sortDir: -1 }],
+    ['Follow-ups \u00b7 every line', { mode: 'list', eq: { fu: 'Follow-up' } }],
+    ['Location \u00d7 department', { mode: 'pivot', rows: 'region', cols: 'dept', meas: 'rev' }]
+  ];
+  function openViews(btn){
+    closePop(); pop = document.createElement('div'); pop.className = 'rh-pop'; var mine = views();
+    pop.innerHTML = '<h4>Ready-made</h4>' + BUILTIN.map(function(v, i){ return '<div class="vw" data-bi="' + i + '">' + E(v[0]) + '</div>'; }).join('') + '<div class="vw" data-tl="1">Time &amp; location (detailed time report)</div>' +
+      '<h4>Saved on this device</h4>' + (mine.length ? mine.map(function(v, i){ return '<div class="vw" data-mi="' + i + '">\u2605 ' + E(v.name) + '<button class="x" data-del="' + i + '" title="Delete">\u00d7</button></div>'; }).join('') : '<div class="muted" style="padding:4px">None yet.</div>') +
+      '<h4>Save this view</h4><label class="r"><input type="text" id="rh-vname" placeholder="Name, e.g. Monthly CFO pack"><button class="rh-b dk" data-save="1">Save</button></label>';
+    document.body.appendChild(pop); place(pop, btn);
+    pop.addEventListener('click', function(e){
+      var del = e.target.closest('[data-del]'); if (del){ e.stopPropagation(); var l = views(); l.splice(+del.getAttribute('data-del'), 1); try { localStorage.setItem(VKEY, JSON.stringify(l)); } catch(x){} return openViews(btn); }
+      var bi = e.target.closest('[data-bi]'), mi = e.target.closest('[data-mi]');
+      if (bi || mi){ var v = bi ? BUILTIN[+bi.getAttribute('data-bi')][1] : views()[+mi.getAttribute('data-mi')].s; apply(v); return; }
+      if (e.target.closest('[data-tl]')){ closePop(); try { _rptSub = 'timeloc'; } catch(x){} return window.renderReportsPage(); }
+      if (e.target.getAttribute('data-save')){ var n = (pop.querySelector('#rh-vname').value || '').trim(); if (!n) return; var s = JSON.parse(JSON.stringify(S)); delete s.open; delete s.shown; var l2 = views().filter(function(x){ return x.name !== n; }); l2.push({ name: n, s: s }); try { localStorage.setItem(VKEY, JSON.stringify(l2)); } catch(x){} if (typeof toast === 'function') toast('View saved', 'ok'); return openViews(btn); }
+    });
+  }
+  function apply(v){ closePop(); S = Object.assign(JSON.parse(JSON.stringify(DEF)), JSON.parse(JSON.stringify(v))); if (!S.eq) S.eq = {}; if (S.preset !== 'custom'){ var r = range(S.preset); S.from = r.f; S.to = r.t; } save(); render(); }
+  document.addEventListener('mousedown', function(e){ if (pop && !pop.contains(e.target) && !e.target.closest('#rh-fs,#rh-views')) closePop(); }, true);
+
+  var deb = null;
+  function wire(pg){
+    var root = pg.querySelector('#rh'); if (!root) return;
+    root.addEventListener('click', function(e){
+      var t = e.target;
+      var m = t.closest('[data-mode]'); if (m){ S.mode = m.getAttribute('data-mode'); save(); return render(); }
+      var b = t.closest('[data-by]'); if (b){ S.by = b.getAttribute('data-by'); S.open = {}; save(); return render(); }
+      var o = t.closest('[data-open]'); if (o){ e.preventDefault(); if (typeof viewBill === 'function') viewBill(o.getAttribute('data-open')); return; }
+      var tg = t.closest('[data-tog]'); if (tg){ var k = tg.getAttribute('data-tog'); S.open[k] = !S.open[k]; return render(); }
+      var dr = t.closest('[data-drill]'); if (dr){ S.eq[dr.getAttribute('data-drill')] = dr.getAttribute('data-val'); if (S.mode === 'summary'){ S.mode = 'viewby'; if (S.by === dr.getAttribute('data-drill')) S.by = dr.getAttribute('data-drill') === 'patient' ? 'dept' : 'patient'; } S.open = {}; save(); return render(); }
+      var ob = t.closest('[data-openby]'); if (ob){ S.mode = 'viewby'; S.by = ob.getAttribute('data-openby'); S.sortBy = ob.getAttribute('data-meas') === 'mins' ? 'mins' : S.by === 'month' ? 'name' : 'rev'; S.sortDir = S.by === 'month' ? 1 : -1; S.open = {}; save(); return render(); }
+      if (t.closest('[data-fuopen]')){ S.mode = 'list'; S.eq.fu = 'Follow-up'; save(); return render(); }
+      if (t.closest('[data-funone]')){ S.mode = 'viewby'; S.by = 'patient'; S.eq.fu = 'Follow-up'; S.sortBy = 'rev'; S.sortDir = 1; save(); return render(); }
+      var ut = t.closest('[data-untag]'); if (ut){ delete S.eq[ut.getAttribute('data-untag')]; save(); return render(); }
+      var gs = t.closest('[data-gsort]'); if (gs){ var c = gs.getAttribute('data-gsort'); S.sortDir = S.sortBy === c ? -S.sortDir : (c === 'name' ? 1 : -1); S.sortBy = c; save(); return render(); }
+      var ls = t.closest('[data-lsort]'); if (ls){ var c2 = ls.getAttribute('data-lsort'); S.lsort = [c2, S.lsort[0] === c2 ? -S.lsort[1] : (c2 === 'date' || c2 === 'amt' || c2 === 'mins' ? -1 : 1)]; save(); return render(); }
+      var pv = t.closest('[data-pr]'); if (pv){ S.eq[S.rows] = pv.getAttribute('data-pr'); S.eq[S.cols] = pv.getAttribute('data-pc'); S.mode = 'list'; save(); return render(); }
+      if (t.id === 'rh-clear'){ S.eq = {}; save(); return render(); }
+      if (t.id === 'rh-vaton'){ S.vat = true; save(); return render(); }
+      if (t.id === 'rh-more'){ S.shown = 1e9; return render(); }
+      if (t.id === 'rh-fs') return pop ? closePop() : openFilter(t);
+      if (t.id === 'rh-views') return pop ? closePop() : openViews(t);
+      if (t.id === 'rh-xl') return excel();
+      if (t.id === 'rh-pr') return printIt();
+    });
+    root.addEventListener('change', function(e){ var k = e.target.getAttribute('data-set'); if (!k) return; S[k] = e.target.value; save(); render(); });
+    root.addEventListener('input', function(e){ if (e.target.id !== 'rh-q') return; S.q = e.target.value; save(); clearTimeout(deb); deb = setTimeout(function(){ var pos = e.target.selectionStart; render(); var n = document.getElementById('rh-q'); if (n){ n.focus(); try { n.setSelectionRange(pos, pos); } catch(x){} } }, 350); });
+  }
+
+  // ── Excel / print ───────────────────────────────────────────────────────────
+  function excel(){
+    if (typeof _loadXLSX !== 'function'){ alert('Excel export is not available.'); return; }
+    _loadXLSX(function(){
+      var rows = LAST.rows, wb = XLSX.utils.book_new(), cs = curs(agg(rows).rev);
+      function sheet(aoa, name, w, filt){ var ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = w.map(function(x){ return { wch: x }; }); if (filt && aoa.length > 1) ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: aoa.length - 1, c: aoa[0].length - 1 } }) }; XLSX.utils.book_append_sheet(wb, ws, name); }
+      var r2 = function(n){ return Math.round((n || 0) * 100) / 100; };
+      var Su = [['Amara report', ''], ['Period', (S.from || S.to) ? (S.from || '\u2026') + ' to ' + (S.to || '\u2026') : 'All dates'], ['Dates', S.basis === 'created' ? 'Bill created' : 'Arrangement / follow-up date'], ['Filters', Object.keys(S.eq).map(function(k){ return DIMS[k] + ': ' + S.eq[k]; }).join('; ') || 'None'], ['VAT', S.vat ? 'Included' : 'Left out'], ['Made', new Date().toLocaleString('en-GB')], ['']];
+      ['dept', 'team', 'person', 'region', 'branch', 'month', 'inv', 'fu', 'side'].forEach(function(d){
+        Su.push([DIMS[d], 'Bills', 'Patients', 'Follow-ups', 'Hours'].concat(cs.map(function(c){ return 'Revenue ' + c; })));
+        group(rows, d).sort(function(a, b){ return d === 'month' ? String(a.k).localeCompare(String(b.k)) : (b.a.rev[cs[0]] || 0) - (a.a.rev[cs[0]] || 0); }).forEach(function(g){ Su.push([dshow(d, g.k), g.a.bills.size, g.a.pats.size, g.a.fus.size, r2(g.a.mins / 60)].concat(cs.map(function(c){ return r2(g.a.rev[c]); }))); });
+        Su.push(['']);
+      });
+      sheet(Su, 'Summary', [30, 8, 9, 10, 8].concat(cs.map(function(){ return 14; })));
+      var P = [['Patient', 'Patient code', 'Bills', 'Follow-ups', 'Hours'].concat(cs.map(function(c){ return 'Revenue ' + c; }))];
+      group(rows, 'patient').sort(function(a, b){ return String(a.k).localeCompare(String(b.k)); }).forEach(function(g){ P.push([g.k, g.rows[0].code || '', g.a.bills.size, g.a.fus.size, r2(g.a.mins / 60)].concat(cs.map(function(c){ return r2(g.a.rev[c]); }))); });
+      sheet(P, 'Per patient', [26, 12, 7, 10, 8].concat(cs.map(function(){ return 14; })), true);
+      if (S.mode === 'pivot'){
+        var cur = mainCur(rows), src = rows.filter(function(r){ return S.meas !== 'rev' || (r.cur === cur && !r.vat); }), cg = group(src, S.cols).sort(function(a, b){ return String(a.k).localeCompare(String(b.k)); });
+        var PV = [[DIMS[S.rows] + ' \\ ' + DIMS[S.cols] + ' (' + MEAS[S.meas] + (S.meas === 'rev' ? ' ' + cur : '') + ')'].concat(cg.map(function(g){ return dshow(S.cols, g.k); }), ['Total'])];
+        group(src, S.rows).forEach(function(g){ var cells = {}; g.rows.forEach(function(r){ var k = dval(r, S.cols); (cells[k] || (cells[k] = [])).push(r); }); var mv = function(rr){ var v = rr ? mval(agg(rr), S.meas, cur) : 0; return S.meas === 'mins' ? r2(v / 60) : r2(v); }; PV.push([dshow(S.rows, g.k)].concat(cg.map(function(c){ return mv(cells[c.k]); }), [mv(g.rows)])); });
+        sheet(PV, 'Pivot', [26].concat(cg.map(function(){ return 12; }), [13]));
+      }
+      var L = [['Date', 'Bill', 'Patient', 'Patient code', 'Department', 'Item', 'Detail', 'Person', 'Team (billed by)', 'Branch', 'Location', 'Place', 'Internal / external', 'Follow-up', 'Hours', 'Minutes', 'Currency', 'Amount', 'VAT line', 'Bill status', 'Invoice state', 'Invoice / SO', 'Rolling invoice', 'Charged']];
+      rows.forEach(function(r){ L.push([r.date, r.no, r.patient, r.code, r.dept, r.item, r.desc, r.person, r.team, r.branch, r.region, r.place, r.side, r.fuKey ? 'Yes' : '', r.hours, r.mins, r.cur, r2(r.amt), r.vat ? 'Yes' : '', r.status, r.inv, r.ref, r.ri, r.kind === 'time' ? 'Time only' : 'Yes']); });
+      sheet(L, 'Every line', [11, 7, 22, 10, 14, 34, 30, 18, 16, 7, 18, 20, 10, 9, 12, 8, 8, 11, 8, 12, 12, 14, 14, 9], true);
+      XLSX.writeFile(wb, 'Amara report ' + new Date().toISOString().slice(0, 10) + '.xlsx');
+    });
+  }
+  function printIt(){
+    var body = document.getElementById('rh'); if (!body) return; var w = window.open('', '_blank'); if (!w){ alert('Allow pop-ups to print.'); return; }
+    var css = Array.from(document.querySelectorAll('style')).map(function(s){ return s.textContent; }).filter(function(t){ return t.indexOf('#rh') >= 0 || t.indexOf(':root{') >= 0; }).join('\n');
+    var c = body.cloneNode(true); ['.rh-top', '.rh-more'].forEach(function(s){ var x = c.querySelector(s); if (x) x.remove(); });
+    var per = (S.from || S.to) ? dShow(S.from) + ' \u2013 ' + dShow(S.to) : 'All dates', f = Object.keys(S.eq).map(function(k){ return DIMS[k] + ': ' + dshow(k, S.eq[k]); }).join(' \u00b7 ');
+    w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Amara report</title><style>' + css + ' body{background:#fff;font-family:-apple-system,Helvetica,Arial,sans-serif;padding:16px;font-size:11px} #rh .rh-scroll{max-height:none;overflow:visible} #rh th{position:static} #rh .rh-chips button.rh-chip:not(.on){display:none} #rh a{color:inherit}</style></head><body><h2 style="font-family:Georgia;font-style:italic;font-weight:500;margin:0 0 4px">Amara report</h2><div style="color:#666;margin:0 0 12px">' + E(per) + (f ? ' \u00b7 ' + E(f) : '') + '</div>' + c.outerHTML + '</body></html>');
+    w.document.close(); setTimeout(function(){ try { w.focus(); w.print(); } catch(e){} }, 400);
+  }
+
+  // ── Reports tabs: Reports · Accounts · Checks & tools · (Invoice / SO · FOC check) ──
+  function setNav(active){
+    var pg = document.getElementById('page-reports'); if (!pg) return;
+    var nav = pg.querySelector('.sub-nav'); if (!nav){ nav = document.createElement('div'); nav.className = 'sub-nav'; pg.insertBefore(nav, pg.firstChild); }
+    var t = [['reports', 'Reports'], ['accounts', 'Accounts'], ['tools', 'Checks & tools']]; if (isOwner()) t.push(['invso', 'Invoice / SO'], ['foc', 'FOC check']);
+    nav.innerHTML = t.map(function(x){ return '<button class="sub-pill' + (x[0] === active ? ' on' : '') + '" onclick="rptTab(\'' + x[0] + '\')">' + x[1] + '</button>'; }).join('');
+  }
+  var SHOWCLASSIC = false;
+  function toolsTweak(){
+    var pg = document.getElementById('page-reports'); if (!pg) return;
+    var hide = ['Revenue', 'Doctors', 'Concierge & Nurses', 'All Bills'];
+    var btns = Array.prototype.slice.call(pg.querySelectorAll('button[onclick^="rptSetTab("]'));
+    if (!btns.length) return;
+    btns.forEach(function(b){ var m = /rptSetTab\('([^']+)'\)/.exec(b.getAttribute('onclick') || ''); if (m && hide.indexOf(m[1]) >= 0) b.style.display = SHOWCLASSIC ? '' : 'none'; });
+    if (!pg.querySelector('.rh-tools-note')){
+      var note = document.createElement('div'); note.className = 'rh-tools-note no-print';
+      note.innerHTML = 'Checks, price lists, freeze and backup. Revenue, doctors, concierge &amp; nurses and the bill list are now in <a style="color:var(--oc);font-weight:600;cursor:pointer" onclick="rptTab(\'reports\')">Reports</a>. <a style="color:var(--m2);cursor:pointer;margin-left:8px" id="rh-classic">' + (SHOWCLASSIC ? 'Hide the classic tabs' : 'Show the classic tabs') + '</a>';
+      var nav = pg.querySelector('.sub-nav'); if (nav && nav.nextSibling) pg.insertBefore(note, nav.nextSibling); else pg.insertBefore(note, pg.firstChild);
+      note.querySelector('#rh-classic').onclick = function(){ SHOWCLASSIC = !SHOWCLASSIC; renderTools(); };
+    }
+  }
+  var inTools = false, busy = false;
+  function renderTools(){
+    inTools = true;
+    if (!SHOWCLASSIC && ['Revenue', 'Doctors', 'Concierge & Nurses', 'All Bills'].indexOf(window.rptActiveTab || (typeof rptActiveTab !== 'undefined' ? rptActiveTab : '')) >= 0){ try { rptActiveTab = 'Reconciliation'; } catch(e){} }
+    try { _rptSub = 'reports'; } catch(e){}
+    busy = true; try { prevPage.apply(window, []); } finally { busy = false; }
+    try { _rptSub = 'tools'; } catch(e){}
+    setNav('tools'); toolsTweak();
+  }
+  var prevPage = window.renderReportsPage;
+  window.renderReportsPage = function(){
+    closePop();
+    var sub = (typeof _rptSub !== 'undefined') ? _rptSub : 'reports';
+    if (!isAdmin()){ if (sub === 'tools'){ try { _rptSub = 'reports'; } catch(e){} } inTools = false; return prevPage.apply(this, arguments); }
+    if (sub === 'reports' || !sub){ inTools = false; return render(); }
+    if (sub === 'tools') return renderTools();
+    inTools = false;
+    var r = prevPage.apply(this, arguments);
+    setNav(sub === 'timeloc' ? 'reports' : sub);
+    return r;
+  };
+  // the old page redraws itself (period buttons, tabs, arrange): keep the tools tabs and tweaks
+  var prevReports = window.renderReports;
+  if (typeof prevReports === 'function') window.renderReports = function(){ var r = prevReports.apply(this, arguments); if (inTools && !busy && isAdmin()){ setNav('tools'); toolsTweak(); } return r; };
+  window.amaraReportsHub = { render: render, rows: allRows, state: function(){ return S; } };
+})();
+</script>
+<!-- /AMARA MODULES: Reports hub -->
+
+
 <!-- AMARA MODULES: rolling invoice vs patient check -->
 <script>
 (function(){
