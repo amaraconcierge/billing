@@ -3448,6 +3448,13 @@ async function dbDelBill(id){
   try{var r=await d.from('bills').delete().eq('id',id);if(r.error)throw r.error;bills=bills.filter(function(b){return b.id!==id;});setSS('ok','Synced');toast('Bill deleted','in');updCts();render();refreshPatientsPage();logAudit('Deleted','Bill',(_delB&&_delB.patientName)||'',(_delB&&_delB.branch)||'');}
   catch(e){toast('Delete failed: '+e.message,'er');}
 }
+async function _patFindDb(d,name){
+  var core=String(name||'').trim();if(!core)return null;
+  var pat='%'+core.replace(/[\\%_]/g,function(c){return '\\'+c;})+'%';
+  var r=await d.from('patients').select('id,name,region,created_at').ilike('name',pat).order('created_at',{ascending:true}).limit(50);
+  if(r.error||!r.data)return null;
+  return r.data.find(function(x){return _pnorm(x.name)===_pnorm(core);})||null;
+}
 async function dbSavePat(p){
   var _isNewP=!p.id;
   var d=gDB();if(!d)d=await gDBReady();if(!d)return false;
@@ -3466,7 +3473,33 @@ async function dbSavePat(p){
   };
   try{
     if(p.id){var u=await d.from('patients').update(row).eq('id',p.id);if(u.error)throw u.error;patients=patients.map(function(x){return x.id===p.id?Object.assign({},p):x;});}
-    else{row.created_at=new Date().toISOString();var ins=await d.from('patients').insert(row).select().single();if(ins.error)throw ins.error;patients=patients.concat([Object.assign({},p,{id:ins.data.id,createdAt:ins.data.created_at})]);}
+    else{
+      // 22 Dec: no duplicate patients. A double-click, a second tab or a page whose patient list was out of date
+      // could add the same name twice. Saves for one name now wait for each other, and the database is asked first:
+      // if the name is already there, that row is updated (blank fields never wipe what it has) instead of a new row.
+      var _nk=_pnorm(p.name);window._patAdding=window._patAdding||{};
+      if(window._patAdding[_nk]){try{await window._patAdding[_nk];}catch(_e){}}
+      var _rel;window._patAdding[_nk]=new Promise(function(r){_rel=r;});
+      try{
+        var _found=await _patFindDb(d,p.name);
+        if(_found){
+          var _upd={};Object.keys(row).forEach(function(k){var v=row[k];if(k==='name')return;if(v===null||v===''||v==='[]')return;_upd[k]=v;});
+          if(Object.keys(_upd).length){var u2=await d.from('patients').update(_upd).eq('id',_found.id);if(u2.error)throw u2.error;}
+          var _merged=Object.assign({},p,{id:_found.id,createdAt:_found.created_at});
+          if(patients.some(function(x){return x.id===_found.id;}))patients=patients.map(function(x){return x.id===_found.id?Object.assign({},x,_merged):x;});
+          else patients=patients.concat([_merged]);
+          _isNewP=false;
+        } else {
+          row.created_at=new Date().toISOString();var ins=await d.from('patients').insert(row).select().single();
+          if(ins.error){
+            var _f2=(String(ins.error.code)==='23505')?await _patFindDb(d,p.name):null;   // another save won the race
+            if(!_f2)throw ins.error;
+            if(!patients.some(function(x){return x.id===_f2.id;}))patients=patients.concat([Object.assign({},p,{id:_f2.id,createdAt:_f2.created_at})]);
+            _isNewP=false;
+          } else patients=patients.concat([Object.assign({},p,{id:ins.data.id,createdAt:ins.data.created_at})]);
+        }
+      } finally { _rel(); delete window._patAdding[_nk]; }
+    }
     updCts();refreshPatientsPage();logAudit(_isNewP?'Created':'Edited','Patient',p.name||'',p.billTo?('Bill to '+p.billTo):'');return true;
   }catch(e){toast('Patient save failed: '+e.message,'er');return false;}
 }
@@ -23221,7 +23254,7 @@ body.dash-panel-open .amara-ask-fab{display:none!important;}
   // New version check: browsers (Safari especially, and Amara saved to a phone's home screen) can keep showing
   // an old copy of this page. Every 10 minutes, and when the page comes back into view, look for a newer copy
   // and offer a one-tap reload.
-  var BUILD = '2026-12-22b'; window.AMARA_BUILD = BUILD;
+  var BUILD = '2026-12-22c'; window.AMARA_BUILD = BUILD;
   var seenNewer = '';
   function checkVersion(){
     if (!window.fetch || document.hidden) return;
