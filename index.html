@@ -23284,7 +23284,7 @@ body.dash-panel-open .amara-ask-fab{display:none!important;}
   // New version check: browsers (Safari especially, and Amara saved to a phone's home screen) can keep showing
   // an old copy of this page. Every 10 minutes, and when the page comes back into view, look for a newer copy
   // and offer a one-tap reload.
-  var BUILD = '2026-12-22j'; window.AMARA_BUILD = BUILD;
+  var BUILD = '2026-12-23b'; window.AMARA_BUILD = BUILD;
   var seenNewer = '';
   function checkVersion(){
     if (!window.fetch || document.hidden) return;
@@ -26589,6 +26589,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
   var PRESETS = [['month','This month'],['lmonth','Last month'],['quarter','This quarter'],['lquarter','Last quarter'],['m12','Last 12 months'],['year','This year'],['lyear','Last year'],['all','All time'],['custom','Custom dates']];
   var MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   function dShow(d){ var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d || '')); return m ? (+m[3]) + ' ' + MON[+m[2] - 1] + ' ' + m[1] : '\u2014'; }
+  function weekOf(day){ var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(day || ''); if (!m) return ''; var d = new Date(+m[1], +m[2] - 1, +m[3]), w = d.getDay() || 7; d.setDate(d.getDate() - w + 1); return iso(d); }
   function mShow(ym){ var m = /^(\d{4})-(\d{2})/.exec(String(ym || '')); return m ? MON[+m[2] - 1] + ' ' + m[1] : '\u2014'; }
   function hm(m){ m = Math.round(m || 0); var h = Math.floor(m / 60), r = m % 60; return h + ':' + (r < 10 ? '0' : '') + r; }
   function money(n, c){ n = Math.round((n || 0) * 100) / 100; return (c ? c + ' ' : '') + n.toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 2 }); }
@@ -26661,17 +26662,17 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
           person: t.who || (dept === 'Doctors' ? 'No doctor named' : dept === 'Nursing' ? 'No nurse named' : m.by || 'Not set'), side: sideOf(dept, t.ext, t.cat), region: regionOf(m.branch, t.al), place: t.place || '', fu: t.fu ? 'Follow-up' : 'Main bill', fuKey: t.fu ? m.id + '#' + t.fuIdx : '' }));
       });
     });
-    out.forEach(function(r){ r.month = String(r.date || '').slice(0, 7); if (!r.hours) r.hours = r.mins ? 'Not set' : ''; });
+    out.forEach(function(r){ r.month = String(r.date || '').slice(0, 7); r.day = String(r.date || '').slice(0, 10); r.week = weekOf(r.day); if (!r.hours) r.hours = r.mins ? 'Not set' : ''; });
     CACHE = { sig: sig, rows: out }; return out;
   }
-  var DIMS = { patient: 'Patient', team: 'Team (billed by)', person: 'Person (did or arranged it)', dept: 'Department', region: 'Location', place: 'Place of visit', branch: 'Branch', month: 'Month', status: 'Bill status', inv: 'Invoice state', ri: 'Rolling invoice', side: 'Internal / external arrangements', fu: 'Follow-up or main bill', hours: 'In / Out of Hours' };
-  var CHIPS = ['patient', 'team', 'person', 'dept', 'region', 'month', 'branch', 'place', 'inv', 'fu'];
+  var DIMS = { patient: 'Patient', team: 'Team (billed by)', person: 'Person (did or arranged it)', dept: 'Department', region: 'Location', place: 'Place of visit', branch: 'Branch', month: 'Month', week: 'Week', day: 'Day', status: 'Bill status', inv: 'Invoice state', ri: 'Rolling invoice', side: 'Internal / external arrangements', fu: 'Follow-up or main bill', hours: 'In / Out of Hours' };
+  var CHIPS = ['patient', 'team', 'person', 'dept', 'side', 'region', 'month', 'week', 'day', 'branch', 'place', 'inv', 'fu'];
   var MEAS = { rev: 'Revenue', mins: 'Hours', bills: 'Bills', pats: 'Patients', fus: 'Follow-ups' };
-  function dval(r, d){ var v = r[d]; if (d === 'month') return v || ''; return v == null || v === '' ? (d === 'place' ? 'Not stated' : d === 'hours' ? 'No time' : '\u2014') : v; }
-  function dshow(d, v){ return d === 'month' ? mShow(v) : v; }
-  function ok(r, skip){
+  function dval(r, d){ var v = r[d]; if (d === 'month' || d === 'week' || d === 'day') return v || ''; return v == null || v === '' ? (d === 'place' ? 'Not stated' : d === 'hours' ? 'No time' : '\u2014') : v; }
+  function dshow(d, v){ return d === 'month' ? mShow(v) : d === 'week' ? (v ? 'Week of ' + dShow(v) : '\u2014') : d === 'day' ? dShow(v) : v; }
+  function ok(r, skip, noDates){
     var dt = S.basis === 'created' ? r.created : r.date;
-    if (S.from && (!dt || dt < S.from)) return false; if (S.to && (!dt || dt > S.to)) return false;
+    if (!noDates){ if (S.from && (!dt || dt < S.from)) return false; if (S.to && (!dt || dt > S.to)) return false; }
     if (!S.vat && r.vat) return false;
     for (var k in S.eq){ if (k !== skip && S.eq[k] !== '' && S.eq[k] != null && String(dval(r, k)) !== String(S.eq[k])) return false; }
     if (S.q){ var q = S.q.toLowerCase(); if ([r.no, r.patient, r.code, r.person, r.team, r.item, r.desc, r.place, r.ref].join(' ').toLowerCase().indexOf(q) < 0) return false; }
@@ -26692,7 +26693,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
     var nf = Object.keys(S.eq).filter(function(k){ return S.eq[k] !== '' && S.eq[k] != null; }).length + (S.basis === 'created' ? 1 : 0) + (S.vat ? 1 : 0);
     var per = (PRESETS.find(function(p){ return p[0] === S.preset; }) || [0, ''])[1];
     var h = '<div id="rh"><div class="rh-top"><span class="rh-h">Reports</span><div class="rh-seg">' +
-      [['summary','Summary'],['viewby','View by'],['pivot','Pivot'],['list','Full list']].map(function(m){ return '<button data-mode="' + m[0] + '" class="' + (S.mode === m[0] ? 'on' : '') + '">' + m[1] + '</button>'; }).join('') +
+      [['summary','Summary'],['intext','Internal & external'],['viewby','View by'],['pivot','Pivot'],['list','Full list']].map(function(m){ return '<button data-mode="' + m[0] + '" class="' + (S.mode === m[0] ? 'on' : '') + '">' + m[1] + '</button>'; }).join('') +
       '</div><div class="rh-seg" title="Internal: concierge time, our doctors and nurses, medication, referrals. External: labs, scans, outside doctors and nurses, fees settled, courier.">' +
       [['','All'],['Internal','Internal arrangements'],['External','External arrangements']].map(function(x){ return '<button data-side="' + x[0] + '" class="' + ((S.eq.side || '') === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') +
       '</div><span class="rh-sp"></span><button class="rh-b' + (nf || S.preset !== 'all' ? ' dk' : '') + '" id="rh-fs">\u26b2 ' + E(per) + (S.preset === 'custom' ? ' ' + E(dShow(S.from) + ' \u2013 ' + dShow(S.to)) : '') + ' \u00b7 Filter &amp; sort' + (nf ? ' \u00b7 ' + nf : '') + '</button>' +
@@ -26702,6 +26703,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
     if (tags.length) h += '<div class="rh-chips"><span class="rh-lbl">Filtered</span>' + tags.map(function(k){ return '<span class="rh-tag">' + E(DIMS[k] || k) + ': <b>' + E(dshow(k, S.eq[k])) + '</b><button data-untag="' + k + '" title="Remove">\u00d7</button></span>'; }).join('') + '<a class="lk" id="rh-clear" style="margin-left:6px">Clear all</a></div>';
     h += kpis(rows);
     if (S.mode === 'summary') h += summary(rows);
+    else if (S.mode === 'intext') h += intext(rows);
     else if (S.mode === 'viewby') h += viewby(rows);
     else if (S.mode === 'pivot') h += pivot(rows);
     else h += list(rows);
@@ -26753,6 +26755,66 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
       '<div class="rh-li"><span>Bills with a charged consultation</span><span>' + cons + '</span></div>' +
       '<div class="rh-li"><span>External consultations arranged, fee paid by patient</span><span>' + arr.length + '</span></div>' +
       (gaps.length ? '<div class="rh-li" style="color:#963030;font-weight:700"><span>\u26a0 Internal consultations not charged</span><span><a class="lk" data-gaps="1">' + gaps.length + ' \u2192</a></span></div>' : '<div class="rh-li" style="color:#4F7A4B"><span>\u2713 Every internal consultation is charged</span><span></span></div>') + '</div></div>';
+  }
+  // ── Internal & external by department: side by side, by period, and compared ──
+  var DEPT_ORDER = { Internal: ['Doctors', 'Concierge', 'Medication', 'Referrals', 'Nursing', 'Other', 'Discounts', 'VAT'], External: ['Lab & imaging', 'Doctors', 'Nursing', 'Fees & settlement', 'Courier', 'Other', 'Discounts', 'VAT'] };
+  function deptLabel(side, d){ return side === 'External' && d === 'Doctors' ? 'External doctors' : side === 'External' && d === 'Nursing' ? 'External nurses' : side === 'Internal' && d === 'Nursing' ? 'Nurses' : d; }
+  function sideDepts(rows, side){ var g = {}; rows.forEach(function(r){ if (r.side !== side) return; (g[r.dept] || (g[r.dept] = [])).push(r); }); var ord = DEPT_ORDER[side]; return Object.keys(g).sort(function(a, b){ var x = ord.indexOf(a), y = ord.indexOf(b); return (x < 0 ? 99 : x) - (y < 0 ? 99 : y); }).map(function(d){ return { d: d, rows: g[d], a: agg(g[d]) }; }); }
+  function ieVal(rr, meas){ return meas === 'mins' ? rr.reduce(function(s, r){ return s + r.mins; }, 0) : meas === 'bills' ? new Set(rr.map(function(r){ return r.id; })).size : rr.reduce(function(s, r){ return s + (r.amt || 0); }, 0); }
+  function ieShow(v, meas){ return !v ? '<span class="muted">\u2014</span>' : meas === 'mins' ? hm(v) : meas === 'bills' ? v : money(v); }
+  function intext(rows){
+    var money2 = rows.filter(function(r){ return !r.vat; }), cs = curs(agg(money2).rev), h = '';
+    h += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(460px,1fr));gap:12px;margin:0 0 12px">';
+    ['Internal', 'External'].forEach(function(side){
+      var D = sideDepts(money2, side), T = agg(money2.filter(function(r){ return r.side === side; }));
+      h += '<div class="rh-card" style="margin:0"><div class="rh-ch"><h3>' + side + ' arrangements</h3><span class="rh-sp"></span><span class="muted" style="font-size:11px">' + (side === 'Internal' ? 'Our team: doctors, concierge, medication, referrals, nurses' : 'Outside providers: labs, scans, doctors, nurses, fees settled, courier') + '</span></div><div class="rh-scroll"><table><thead><tr><th>Department</th><th class="num">Bills</th><th class="num">Hours</th>' + cs.map(function(c){ return '<th class="num">' + c + '</th>'; }).join('') + '</tr></thead><tbody>' +
+        D.map(function(x){ return '<tr style="cursor:pointer" data-ie="' + side + '|' + E(x.d) + '"><td><a class="lk" style="color:var(--tx);font-weight:600">' + E(deptLabel(side, x.d)) + '</a></td><td class="num">' + x.a.bills.size + '</td><td class="num">' + (x.a.mins ? hm(x.a.mins) : '<span class="muted">\u2014</span>') + '</td>' + cs.map(function(c){ var v = x.a.rev[c]; return '<td class="num">' + (v ? money(v) : '<span class="muted">\u2014</span>') + '</td>'; }).join('') + '</tr>'; }).join('') +
+        '<tr class="tot"><td>Total ' + side.toLowerCase() + '</td><td class="num">' + T.bills.size + '</td><td class="num">' + hm(T.mins) + '</td>' + cs.map(function(c){ return '<td class="num">' + money(T.rev[c] || 0) + '</td>'; }).join('') + '</tr></tbody></table></div>' + (D.length ? '' : '<div class="rh-note">Nothing in this period.</div>') + '</div>';
+    });
+    h += '</div>';
+    h += '<div class="rh-card"><div class="rh-ch"><h3>All arrangements</h3><span class="rh-sp"></span>' + cs.map(function(c){ var i = agg(money2.filter(function(r){ return r.side === 'Internal'; })).rev[c] || 0, x = agg(money2.filter(function(r){ return r.side === 'External'; })).rev[c] || 0, t = i + x; return '<span style="font-size:12px;margin-left:14px"><b>' + money(t, c) + '</b> <span class="muted">\u00b7 internal ' + (t ? Math.round(i / t * 100) : 0) + '% \u00b7 external ' + (t ? Math.round(x / t * 100) : 0) + '%</span></span>'; }).join('') + '</div></div>';
+    var per = S.per || 'month', meas = S.ieMeas || 'rev', cur = mainCur(rows), src = meas === 'mins' ? rows : meas === 'bills' ? money2 : money2.filter(function(r){ return r.cur === cur; });
+    var cols = Array.from(new Set(src.map(function(r){ return r[per]; }).filter(Boolean))).sort(); if (S.perDir === 'desc') cols.reverse();
+    var seg = function(k, list, cur0){ return '<div class="rh-seg">' + list.map(function(x){ return '<button data-ieset="' + k + '|' + x[0] + '" class="' + (cur0 === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div>'; };
+    var colLab = function(c){ return per === 'month' ? mShow(c) : per === 'week' ? 'w/c ' + dShow(c).replace(/ \d{4}$/, '') : dShow(c).replace(/ \d{4}$/, ''); };
+    h += '<div class="rh-card"><div class="rh-ch"><h3>By ' + ({ month: 'month', week: 'week', day: 'day' })[per] + '</h3><span class="rh-sp"></span>' + seg('per', [['month', 'Month'], ['week', 'Week'], ['day', 'Day']], per) + seg('ieMeas', [['rev', 'Revenue'], ['mins', 'Hours'], ['bills', 'Bills']], meas) + seg('perDir', [['asc', 'Oldest first'], ['desc', 'Newest first']], S.perDir || 'asc') + (meas === 'rev' ? (curSel(money2) || '<span class="muted" style="font-size:11px">in ' + cur + '</span>') : '') + '</div>';
+    if (cols.length > 62) h += '<div class="rh-note">' + cols.length + ' columns: pick a shorter period in Filter &amp; sort, or switch to weeks or months.</div>';
+    h += '<div class="rh-scroll"><table><thead><tr><th>Department</th>' + cols.map(function(c){ return '<th class="num">' + E(colLab(c)) + '</th>'; }).join('') + '<th class="num">Total</th></tr></thead><tbody>';
+    ['Internal', 'External'].forEach(function(side){
+      var D = sideDepts(src, side); if (!D.length) return; var sr = src.filter(function(r){ return r.side === side; });
+      h += '<tr class="tot"><td>' + side + '</td>' + cols.map(function(c){ return '<td class="num">' + ieShow(ieVal(sr.filter(function(r){ return r[per] === c; }), meas), meas) + '</td>'; }).join('') + '<td class="num">' + ieShow(ieVal(sr, meas), meas) + '</td></tr>';
+      D.forEach(function(x){ h += '<tr><td style="padding-left:22px">' + E(deptLabel(side, x.d)) + '</td>' + cols.map(function(c){ var v = ieVal(x.rows.filter(function(r){ return r[per] === c; }), meas); return '<td class="num' + (v ? ' pv' : '') + '"' + (v ? ' data-iec="' + side + '|' + E(x.d) + '|' + per + '|' + c + '"' : '') + '>' + ieShow(v, meas) + '</td>'; }).join('') + '<td class="num"><b>' + ieShow(ieVal(x.rows, meas), meas) + '</b></td></tr>'; });
+    });
+    h += '<tr class="tot"><td>Total</td>' + cols.map(function(c){ return '<td class="num">' + ieShow(ieVal(src.filter(function(r){ return r[per] === c; }), meas), meas) + '</td>'; }).join('') + '<td class="num">' + ieShow(ieVal(src, meas), meas) + '</td></tr></tbody></table></div>' + (cols.length ? '' : '<div class="rh-note">Nothing in this period.</div>') + '</div>';
+    h += compare(cur, meas);
+    return h;
+  }
+  function shiftRange(f, t, how){
+    var p = function(x){ var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(x); return new Date(+m[1], +m[2] - 1, +m[3]); };
+    var a = p(f), b = p(t);
+    if (how === 'year'){ a.setFullYear(a.getFullYear() - 1); b.setFullYear(b.getFullYear() - 1); return { f: iso(a), t: iso(b) }; }
+    var whole = a.getDate() === 1 && new Date(b.getFullYear(), b.getMonth() + 1, 0).getDate() === b.getDate();
+    if (whole){ var n = (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth() + 1; return { f: iso(new Date(a.getFullYear(), a.getMonth() - n, 1)), t: iso(new Date(a.getFullYear(), a.getMonth(), 0)) }; }
+    var days = Math.round((b - a) / 864e5) + 1, a2 = new Date(a), b2 = new Date(a); a2.setDate(a2.getDate() - days); b2.setDate(b2.getDate() - 1); return { f: iso(a2), t: iso(b2) };
+  }
+  function compare(cur, meas){
+    if (!S.from || !S.to) return '<div class="rh-card"><div class="rh-ch"><h3>Compare periods</h3></div><div class="rh-note">Pick a period (e.g. This month) in Filter &amp; sort to compare it with the one before and the same time last year.</div></div>';
+    var base = LAST.all.filter(function(r){ return ok(r, null, true) && !r.vat && (meas !== 'rev' || r.cur === cur); });
+    var dt = function(r){ return S.basis === 'created' ? r.created : r.date; };
+    var P = [{ f: S.from, t: S.to }, shiftRange(S.from, S.to, 'prev'), shiftRange(S.from, S.to, 'year')];
+    P.forEach(function(p){ p.rows = base.filter(function(r){ var d = dt(r); return d && d >= p.f && d <= p.t; }); });
+    var chg = function(a, b){ if (!b) return a ? '<span class="muted">new</span>' : '<span class="muted">\u2014</span>'; var c = Math.round((a - b) / Math.abs(b) * 100); return '<span style="color:' + (c > 0 ? '#4F7A4B' : c < 0 ? '#963030' : 'var(--m2)') + ';font-weight:700">' + (c > 0 ? '+' : '') + c + '%</span>'; };
+    var lab = function(p){ return dShow(p.f) + ' \u2013 ' + dShow(p.t); };
+    var row = function(name, v, cls, pad){ return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td' + (pad ? ' style="padding-left:22px"' : '') + '>' + E(name) + '</td><td class="num">' + ieShow(v[0], meas) + '</td><td class="num">' + ieShow(v[1], meas) + '</td><td class="num">' + chg(v[0], v[1]) + '</td><td class="num">' + ieShow(v[2], meas) + '</td><td class="num">' + chg(v[0], v[2]) + '</td></tr>'; };
+    var h = '<div class="rh-card"><div class="rh-ch"><h3>Compare periods</h3><span class="rh-sp"></span><span class="muted" style="font-size:11px">' + (meas === 'rev' ? 'Revenue in ' + cur : meas === 'mins' ? 'Hours' : 'Bills') + ' \u00b7 change shown against this period</span></div><div class="rh-scroll"><table><thead><tr><th>Department</th><th class="num">This period<br><small style="font-weight:400;opacity:.75">' + lab(P[0]) + '</small></th><th class="num">Period before<br><small style="font-weight:400;opacity:.75">' + lab(P[1]) + '</small></th><th class="num">Change</th><th class="num">Same time last year<br><small style="font-weight:400;opacity:.75">' + lab(P[2]) + '</small></th><th class="num">Change</th></tr></thead><tbody>';
+    ['Internal', 'External'].forEach(function(side){
+      var o = DEPT_ORDER[side], ds = Array.from(new Set(base.filter(function(r){ return r.side === side; }).map(function(r){ return r.dept; }))).sort(function(a, b){ return (o.indexOf(a) < 0 ? 99 : o.indexOf(a)) - (o.indexOf(b) < 0 ? 99 : o.indexOf(b)); });
+      if (!ds.length) return;
+      h += row(side, P.map(function(p){ return ieVal(p.rows.filter(function(r){ return r.side === side; }), meas); }), 'tot');
+      ds.forEach(function(d){ var v = P.map(function(p){ return ieVal(p.rows.filter(function(r){ return r.side === side && r.dept === d; }), meas); }); if (v[0] || v[1] || v[2]) h += row(deptLabel(side, d), v, '', true); });
+    });
+    h += row('Total', P.map(function(p){ return ieVal(p.rows, meas); }), 'tot');
+    return h + '</tbody></table></div></div>';
   }
   function viewby(rows){
     var d = S.by, G = group(rows, d), cs = curs(agg(rows.filter(function(r){ return !r.vat; })).rev);
@@ -26845,6 +26907,8 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
     ['Internal arrangements \u00b7 by person', { mode: 'viewby', by: 'person', sortBy: 'mins', sortDir: -1, eq: { side: 'Internal' } }],
     ['External arrangements \u00b7 by provider', { mode: 'viewby', by: 'person', sortBy: 'rev', sortDir: -1, eq: { side: 'External' } }],
     ['Internal vs external \u00d7 department', { mode: 'pivot', rows: 'dept', cols: 'side', meas: 'rev', eq: {} }],
+    ['Internal & external \u00b7 this month by week', { mode: 'intext', per: 'week', preset: 'month', eq: {} }],
+    ['Internal & external \u00b7 this year by month', { mode: 'intext', per: 'month', preset: 'year', eq: {} }],
     ['Per patient', { mode: 'viewby', by: 'patient', sortBy: 'rev', sortDir: -1 }],
     ['Per team (billed by)', { mode: 'viewby', by: 'team', sortBy: 'rev', sortDir: -1 }],
     ['Hours by person (who did the work)', { mode: 'viewby', by: 'person', sortBy: 'mins', sortDir: -1 }],
@@ -26880,6 +26944,9 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
       var tg = t.closest('[data-tog]'); if (tg){ var k = tg.getAttribute('data-tog'); S.open[k] = !S.open[k]; return render(); }
       var dr = t.closest('[data-drill]'); if (dr){ S.eq[dr.getAttribute('data-drill')] = dr.getAttribute('data-val'); if (S.mode === 'summary'){ S.mode = 'viewby'; if (S.by === dr.getAttribute('data-drill')) S.by = dr.getAttribute('data-drill') === 'patient' ? 'dept' : 'patient'; } S.open = {}; save(); return render(); }
       var ob = t.closest('[data-openby]'); if (ob){ S.mode = 'viewby'; S.by = ob.getAttribute('data-openby'); S.sortBy = ob.getAttribute('data-meas') === 'mins' ? 'mins' : S.by === 'month' ? 'name' : 'rev'; S.sortDir = S.by === 'month' ? 1 : -1; S.open = {}; save(); return render(); }
+      var ies = t.closest('[data-ieset]'); if (ies){ var pp = ies.getAttribute('data-ieset').split('|'); S[pp[0]] = pp[1]; save(); return render(); }
+      var ie = t.closest('[data-ie]'); if (ie){ var q2 = ie.getAttribute('data-ie').split('|'); S.eq.side = q2[0]; S.eq.dept = q2[1]; S.mode = 'list'; save(); return render(); }
+      var iec = t.closest('[data-iec]'); if (iec){ var q3 = iec.getAttribute('data-iec').split('|'); S.eq.side = q3[0]; S.eq.dept = q3[1]; S.eq[q3[2]] = q3[3]; S.mode = 'list'; save(); return render(); }
       if (t.closest('[data-gaps]')){ S.mode = 'list'; S.q = 'Consultation NOT charged'; save(); return render(); }
       if (t.closest('[data-fuopen]')){ S.mode = 'list'; S.eq.fu = 'Follow-up'; save(); return render(); }
       if (t.closest('[data-funone]')){ S.mode = 'viewby'; S.by = 'patient'; S.eq.fu = 'Follow-up'; S.sortBy = 'rev'; S.sortDir = 1; save(); return render(); }
@@ -26922,9 +26989,16 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
         group(src, S.rows).forEach(function(g){ var cells = {}; g.rows.forEach(function(r){ var k = dval(r, S.cols); (cells[k] || (cells[k] = [])).push(r); }); var mv = function(rr){ var v = rr ? mval(agg(rr), S.meas, cur) : 0; return S.meas === 'mins' ? r2(v / 60) : r2(v); }; PV.push([dshow(S.rows, g.k)].concat(cg.map(function(c){ return mv(cells[c.k]); }), [mv(g.rows)])); });
         sheet(PV, 'Pivot', [26].concat(cg.map(function(){ return 12; }), [13]));
       }
-      var L = [['Date', 'Bill', 'Patient', 'Patient code', 'Department', 'Item', 'Detail', 'Person', 'Team (billed by)', 'Branch', 'Location', 'Place', 'Internal / external', 'Follow-up', 'Hours', 'Minutes', 'Currency', 'Amount', 'VAT line', 'Bill status', 'Invoice state', 'Invoice / SO', 'Rolling invoice', 'Charged']];
-      rows.forEach(function(r){ L.push([r.date, r.no, r.patient, r.code, r.dept, r.item, r.desc, r.person, r.team, r.branch, r.region, r.place, r.side, r.fuKey ? 'Yes' : '', r.hours, r.mins, r.cur, r2(r.amt), r.vat ? 'Yes' : '', r.status, r.inv, r.ref, r.ri, r.kind === 'time' ? 'Time only' : 'Yes']); });
-      sheet(L, 'Every line', [11, 7, 22, 10, 14, 34, 30, 18, 16, 7, 18, 20, 10, 9, 12, 8, 8, 11, 8, 12, 12, 14, 14, 9], true);
+      var IE = [['Internal / external', 'Department', 'Bills', 'Hours'].concat(cs.map(function(c){ return 'Revenue ' + c; }))];
+      ['Internal', 'External'].forEach(function(sd){ sideDepts(rows.filter(function(r){ return !r.vat; }), sd).forEach(function(x){ IE.push([sd, deptLabel(sd, x.d), x.a.bills.size, r2(x.a.mins / 60)].concat(cs.map(function(c){ return r2(x.a.rev[c]); }))); }); });
+      sheet(IE, 'Internal & external', [18, 22, 8, 8].concat(cs.map(function(){ return 14; })), true);
+      var per = S.per || 'month', pcols = Array.from(new Set(rows.map(function(r){ return r[per]; }).filter(Boolean))).sort();
+      cs.forEach(function(c){ var PR = [['Internal / external', 'Department'].concat(pcols.map(function(k){ return dshow(per, k); }), ['Total'])];
+        ['Internal', 'External'].forEach(function(sd){ sideDepts(rows.filter(function(r){ return !r.vat && r.cur === c; }), sd).forEach(function(x){ PR.push([sd, deptLabel(sd, x.d)].concat(pcols.map(function(k){ return r2(x.rows.filter(function(r){ return r[per] === k; }).reduce(function(s, r){ return s + r.amt; }, 0)); }), [r2(x.a.rev[c])])); }); });
+        if (PR.length > 1) sheet(PR, ('By ' + per + ' ' + c).slice(0, 31), [18, 22].concat(pcols.map(function(){ return 12; }), [13])); });
+      var L = [['Date', 'Week of', 'Month', 'Bill', 'Patient', 'Patient code', 'Department', 'Item', 'Detail', 'Person', 'Team (billed by)', 'Branch', 'Location', 'Place', 'Internal / external', 'Follow-up', 'Hours', 'Minutes', 'Currency', 'Amount', 'VAT line', 'Bill status', 'Invoice state', 'Invoice / SO', 'Rolling invoice', 'Charged']];
+      rows.forEach(function(r){ L.push([r.date, r.week, r.month, r.no, r.patient, r.code, r.dept, r.item, r.desc, r.person, r.team, r.branch, r.region, r.place, r.side, r.fuKey ? 'Yes' : '', r.hours, r.mins, r.cur, r2(r.amt), r.vat ? 'Yes' : '', r.status, r.inv, r.ref, r.ri, r.kind === 'time' ? 'Time only' : 'Yes']); });
+      sheet(L, 'Every line', [11, 11, 8, 7, 22, 10, 14, 34, 30, 18, 16, 7, 18, 20, 10, 9, 12, 8, 8, 11, 8, 12, 12, 14, 14, 9], true);
       XLSX.writeFile(wb, 'Amara report ' + new Date().toISOString().slice(0, 10) + '.xlsx');
     });
   }
@@ -27040,6 +27114,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
 #hr .k-unpaid{background:#E3D6EF;color:#5B3A8C}
 #hr .k-compassionate{background:#D9E2F0;color:#2D4A73}
 #hr .k-other{background:#E8E2D4;color:#5C5347}
+#hr .k-public_holiday{background:#F3D9A4;color:#7A5418}
 #hr .k-away{background:#DCEBE2;color:#3E6B50}
 #hr .k-req{background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.75),rgba(255,255,255,.75) 3px,transparent 3px,transparent 7px)}
 #hr .k-duty{background:#EAF1E7;color:#4F7A4B}
@@ -27171,14 +27246,14 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
       if (l.user_id !== uid) return;
       if (l.status === 'approved'){
         if (l.kind === 'annual'){ taken += daysOf(l, f, td < t ? addD(td, -1) : t); booked += daysOf(l, td > f ? td : f, t); }
-        else if (l.kind === 'sick') sick += daysOf(l, f, t); else if (l.kind === 'unpaid') unpaid += daysOf(l, f, t); else other += daysOf(l, f, t);
+        else if (l.kind === 'public_holiday') {} else if (l.kind === 'sick') sick += daysOf(l, f, t); else if (l.kind === 'unpaid') unpaid += daysOf(l, f, t); else other += daysOf(l, f, t);
       } else if (l.status === 'requested' && l.kind === 'annual') req += daysOf(l, f, t);
     });
     var total = ent + (+yr.carried || 0) + (+yr.adjust || 0);
     return { ent: ent, carried: +yr.carried || 0, adjust: +yr.adjust || 0, total: total, taken: taken, booked: booked, req: req, left: total - taken - booked, sick: sick, unpaid: unpaid, other: other, note: yr.note || '' };
   }
-  var KLAB = { annual: 'Annual leave', sick: 'Sick leave', unpaid: 'Unpaid leave', compassionate: 'Compassionate leave', other: 'Other leave' };
-  var KCODE = { annual: 'AL', sick: 'S', unpaid: 'UL', compassionate: 'CL', other: 'OL' };
+  var KLAB = { annual: 'Annual leave', public_holiday: 'Public holiday', sick: 'Sick leave', unpaid: 'Unpaid leave', compassionate: 'Compassionate leave', other: 'Other leave' };
+  var KCODE = { annual: 'AL', public_holiday: 'PH', sick: 'S', unpaid: 'UL', compassionate: 'CL', other: 'OL' };
   var SHIFT = { duty: ['On duty', 'D'], oncall: ['On call', 'OC'], ooh: ['Out of hours', 'OOH'], wfh: ['Work from home', 'WFH'], off: ['Off', 'Off'] };
   function canSeePrivate(l){ return admin() || l.user_id === me(); }
   function kindFor(l){ return (l.kind === 'sick' && !canSeePrivate(l)) ? 'other' : l.kind; }   // others just see "Off"
@@ -27328,6 +27403,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
       var clash = D.leave.filter(function(o){ return (!l || o.id !== l.id) && o.user_id !== u && o.status === 'approved' && o.starts_on <= b && o.ends_on >= a; }).map(function(o){ return nameOf(o.user_id); });
       q('lf-sum').innerHTML = '<b>' + fmtN(n) + ' working day' + (n === 1 ? '' : 's') + '</b>' + (hols.length ? ' \u00b7 public holiday not counted: ' + E(hols.join(', ')) : '') +
         (k === 'annual' ? '<br>Annual leave left in ' + y + ' after this: <b' + (left < 0 ? ' class="warn"' : '') + '>' + fmtN(left) + '</b>' : '') +
+        (k === 'public_holiday' ? '<br>Not taken from annual leave. For a holiday everyone (or a whole region) gets, add it once in <b>Public holidays</b> instead.' : '') +
         (clash.length ? '<br><span class="warn">Also off then: ' + E(Array.from(new Set(clash)).join(', ')) + '</span>' : '');
     }
     ['lf-u', 'lf-k', 'lf-a', 'lf-b', 'lf-h'].forEach(function(id){ var el = q(id); if (el) el.addEventListener('change', upd); });
