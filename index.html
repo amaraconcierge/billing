@@ -5237,9 +5237,10 @@ function _computeAdminDesc(itemId,idata,billDateFallback){
     var dn=idata['dn']||'';
     var docStr=cn?cn:(dn?dn:(ct?ct+' consultation':'[doctor / consultant name]'));
     var visitStr=ch||'[in/out of hours]';
-    var modeStr=mode||'[home visit / zoom / telephone]';
-    var hospStr=hospital?'at '+hospital:'at [location]';
-    desc='End to end arrangements for '+docStr+', '+visitStr+' '+modeStr+' to take place on '+arrDate+' '+hospStr+'.';
+    // the way it happened and the place are optional (a telephone or video call has no place): left out when not given
+    var modeStr=mode||'';
+    var hospStr=hospital?'at '+hospital:'';
+    desc=('End to end arrangements for '+docStr+', '+visitStr+' '+modeStr+' to take place on '+arrDate+' '+hospStr).replace(/\s+/g,' ').trim()+'.';
   }
   // Doctor / consultant — EXTERNAL (ec/gec): plus referral clause if shared
   else if(itemId==='ec'||itemId==='gec'){
@@ -6185,7 +6186,7 @@ function _pruneEmptyItems(billingData){
 // varies (paid_to / prx_dest / hospital / labwhere / cn) but the rule is the same:
 // if a fee was paid, someone should be named.
 var _FEE_FIELDS_FOR_PROVIDER_CHECK = ['feepaid','cf','sf','rr','mfee'];
-var _PROVIDER_FIELDS_FOR_CHECK = ['paid_to','prx_dest','hospital','labwhere','cn','rx_dn'];
+var _PROVIDER_FIELDS_FOR_CHECK = ['paid_to','prx_dest','hospital','labwhere','cn','dn','nu','nn','facility','pharmacy','clinic','venue','lab'];
 // Every item id's field list, from every source the app uses (SECS for UAE/Global, plus the
 // separate rich-item systems for UK and Global internal items) — built once, not on every
 // keystroke, since none of these sources change during a session.
@@ -6214,11 +6215,13 @@ function _findMissingRequiredFields(billingData){
       var idata=sec[itemId];
       if(!idata||typeof idata!=='object')return;
       var fields=idx[itemId];if(!fields||!fields.length)return;
-      var hasAny=fields.some(function(f){var v=idata[f.id];return v&&(Array.isArray(v)?v.length>0:typeof v==='object'&&v!==null&&v.amount?parseFloat(v.amount)>0:v!==false&&v!=='');});
+      var hasAny=fields.some(function(f){if(f.id==='arr_date')return false;var v=idata[f.id];return v&&(Array.isArray(v)?v.length>0:typeof v==='object'&&v!==null&&v.amount?parseFloat(v.amount)>0:v!==false&&v!=='');});
       if(!hasAny)return; // item not in use on this bill — nothing to require
       fields.forEach(function(f){
         if(!f.req)return;
-        if(f.cond){var cv=idata[f.cond.f];var condMet=f.cond.has?!!cv:(cv===f.cond.eq);if(!condMet)return;}
+        if(f.cond){var condMet=typeof _condOK==='function'?_condOK(f,idata):true;if(!condMet)return;}
+        // consultation type / hours: only asked for when a consultation was actually entered (not for admin-only use of the item)
+        if(f.cond&&!Array.isArray(f.cond)&&f.cond.f==='no_consult'){var _cd=idata.dur;var _cm=_cd&&typeof _cd==='object'?((parseInt(_cd.h)||0)*60+(parseInt(_cd.m)||0)):0;if(!_cm&&!idata.mode&&!idata.ct&&!idata.ch)return;}
         var v=idata[f.id];
         var isEmpty=(v===undefined||v===null||v===''||(Array.isArray(v)&&!v.length)||(typeof v==='object'&&v!==null&&!Array.isArray(v)&&!v.amount&&!Object.keys(v).some(function(k){return v[k];})));
         if(isEmpty)flagged.push({item:(isFollowUpData?'Follow-up: ':'')+itemId,field:f.l||f.id});
@@ -6237,6 +6240,9 @@ function _findMissingProviderItems(billingData){
     Object.keys(sec).forEach(function(itemId){
       var idata=sec[itemId];
       if(!idata||typeof idata!=='object')return;
+      // our own internal items (e.g. a Global doctor's consultation fee) are not paid out to anyone
+      var _ext=isFollowUpData?/ext/i.test(((billingData._followUps||[])[+sk.slice(3)]||{}).section||''):/^ext/i.test(sk);
+      if(!_ext)return;
       var hasFee=_FEE_FIELDS_FOR_PROVIDER_CHECK.some(function(ff){
         var v=idata[ff];
         return v&&typeof v==='object'&&parseFloat(v.amount)>0;
@@ -6278,7 +6284,7 @@ function _findEmptySwitches(bd){
   });
   return out;
 }
-var _PLACEHOLDER_RE=/\[[^\]\n]{2,60}\]/;
+var _PLACEHOLDER_RE=/\[(?=[^\]\n]*(?:\/|\b(?:DD|MON|YY|name|location|type|sourced)\b))[^\]\n\d]{2,60}\]/i;
 // Description text still carrying a template [placeholder] — it would print on the invoice as written.
 function _findPlaceholderDescriptions(bd){
   var out=[];bd=bd||{};
@@ -6300,11 +6306,19 @@ function _findUnlinkedWork(bd){
     var isFu=/^_fu\d+$/.test(sk);if(sk.charAt(0)==='_'&&!isFu)return;
     var sd=bd[sk];if(!sd||typeof sd!=='object'||Array.isArray(sd))return;
     Object.keys(sd).forEach(function(iid){var x=sd[iid];if(!x||typeof x!=='object')return;
+      var _fl=((typeof _allItemFieldsIndex==='function'?_allItemFieldsIndex():{})[iid]||[]).map(function(f){return f.id;});
+      var _hasDocField=_fl.some(function(f){return DOC_FIELDS.indexOf(f)>=0;});
+      if(!_hasDocField)return;
+      var _rfOn=[x.rf,x.ref,x.urf].some(function(v){return v===true||v==='true';});
+      if(_rfOn){var _lf=typeof _linkFieldFor==='function'?_linkFieldFor(iid):'referred_by';if(!(x[_lf]&&String(x[_lf]).trim())&&!(x.referred_by&&String(x.referred_by).trim()))out.push({item:(isFu?'Follow-up: ':'')+iid,what:'referral fee (no referring doctor)'});}
+      if(_fl.indexOf('rx_dn')>=0&&x.meds&&String(x.meds).trim()&&!(x.rx_dn&&String(x.rx_dn).trim()))out.push({item:(isFu?'Follow-up: ':'')+iid,what:'medication (no prescribing doctor)'});
       var named=DOC_FIELDS.some(function(f){return x[f]&&String(x[f]).trim();});if(named)return;
       var what=[];
+      var _dm=x.dur&&((parseInt(x.dur.h)||0)*60+(parseInt(x.dur.m)||0));
+      if(_dm>0&&/^(ic|doctor_uki|doctor_gli)$/.test(iid)&&!(x.no_consult===true||x.no_consult==='true'))what.push('consultation ('+_dm+' min)');
       if(Array.isArray(x.lw)&&x.lw.length)what.push('lab tests');
       if(x.scanname&&String(x.scanname).trim())what.push('scan / procedure');
-      if(x.meds&&String(x.meds).trim())what.push('medication');
+
       var _pm=x.padh&&((parseInt(x.padh.h)||0)*60+(parseInt(x.padh.m)||0));
       if(_pm>0&&(x._svcV2?x.padh_on:x.padh_on!==false))what.push('physician admin time ('+_pm+' min)');
       if(what.length)out.push({item:(isFu?'Follow-up: ':'')+iid,what:what.join(' + ')});
@@ -6312,38 +6326,56 @@ function _findUnlinkedWork(bd){
   });
   return out;
 }
+// Descriptions written from the template before the date, hours etc. were chosen still carry
+// [blanks]. At save they are written again from the item's details, but only when the text is
+// still the template (everything outside the blanks unchanged), so a typed-in description is never replaced.
+function _refreshStaleDescs(bill){
+  var bd=(bill&&bill.billingData)||{},n=0;
+  var norm=function(t){return String(t||'').replace(/\s+/g,' ').replace(/\s+([.,])/g,'$1').trim();};
+  Object.keys(bd).forEach(function(sk){
+    if(sk.charAt(0)==='_'&&!/^_fu\d+$/.test(sk))return;var sd=bd[sk];if(!sd||typeof sd!=='object'||Array.isArray(sd))return;
+    Object.keys(sd).forEach(function(iid){var x=sd[iid];if(!x||typeof x!=='object'||typeof x.adesc!=='string'||iid==='eadm')return;
+      if(!/\[[^\]\n]{1,60}\]/.test(x.adesc))return;
+      var fresh='';try{fresh=_computeAdminDesc(iid,x,bill.billDate||bill.createdAt)||'';}catch(e){}
+      if(!fresh||norm(fresh)===norm(x.adesc))return;
+      var parts=norm(x.adesc).split(/(?:\bat )?\[[^\]\n]{1,60}\]/).map(function(t){return t.trim();}).filter(Boolean),f=norm(fresh),pos=0,ok=true;
+      parts.forEach(function(pt){var i=f.indexOf(pt,pos);if(i<0)ok=false;else pos=i+pt.length;});
+      if(ok){x.adesc=fresh;n++;}
+    });
+  });
+  return n;
+}
+// Every save-time check, gathered into one list (one question instead of several in a row).
+// Item names are shown as the bill shows them; follow-up data is checked against the follow-ups being saved.
+function _billSaveChecks(bill){
+  var bd=bill.billingData||{},out=[];
+  var _prevFu=bd._followUps;bd._followUps=bill.followUps||bd._followUps||[];
+  var nm=function(id){var raw=String(id||''),fu=/^Follow-up: ?/.test(raw),k=raw.replace(/^Follow-up:? ?/,'');var lbl=k;
+    try{Object.keys(SECS).some(function(sk){var it=(SECS[sk].items||[]).find(function(x){return x.id===k;});if(it){lbl=it.label+(/^ext/i.test(sk)?' (external)':'');return true;}});}catch(e){}
+    return (fu?'Follow-up \u2014 ':'')+lbl;};
+  try{
+    var a=_findMissingProviderItems(bd);if(a.length)out.push({title:'A fee paid out without saying who it was paid to:',rows:a.map(nm)});
+    var b=_findMissingRequiredFields(bd);if(b.length)out.push({title:'Required details not filled in:',rows:b.map(function(m){return nm(m.item)+': '+m.field;})});
+    var c=_findPlaceholderDescriptions(bd);if(c.length)out.push({title:'Descriptions with a template blank that would print on the invoice:',rows:c.map(function(m){return nm(m.item)+': '+m.text;})});
+    var d=_findUnbilledTime(bd);if(d.length)out.push({title:'Time that will NOT be billed (switch is off):',rows:d.map(function(m){return nm(m.item)+': '+m.what;})});
+    var e=_findEmptySwitches(bd),e0=e.filter(function(m){return /^nothing is charged/.test(m.what);}),e1=e.filter(function(m){return !/^nothing is charged/.test(m.what);});
+    if(e1.length)out.push({title:'Switched on but no time entered:',rows:e1.map(function(m){return nm(m.item)+': '+m.what;}),tip:'Enter the time, or switch it off.'});
+    if(e0.length)out.push({title:'Details entered but nothing is charged (no fee, duration or time that bills):',rows:e0.map(function(m){return nm(m.item);}),tip:'Fine if it is free on purpose (e.g. a consultation the patient pays the doctor for).'});
+    var f=_findUnlinkedWork(bd);if(f.length)out.push({title:'No doctor named (the report cannot credit a doctor):',rows:f.map(function(m){return nm(m.item)+': '+m.what;})});
+  }finally{bd._followUps=_prevFu;}
+  return out;
+}
 async function saveBill(){
   if(_appOutdated()){_appVersionCheck();alert('This page is running an older version of the app, so it cannot save safely after the price update.\n\nPlease reload the page, then save again.');return;}
   if(curBill._isQuote)return saveQuote();
   if(!(curBill.patientName||'').trim()){toast('Patient name is required','er');return;}
   if(!(curBill.billedBy||'').trim()){toast('Please select who billed this','er');return;}
-  var _missingProv=_findMissingProviderItems(curBill.billingData);
-  if(_missingProv.length){
-    var _msg='A fee has been entered without naming who it was paid to ('+_missingProv.join(', ')+'). Save anyway?';
-    if(!confirm(_msg))return;
-  }
-  var _missingReq=_findMissingRequiredFields(curBill.billingData);
-  if(_missingReq.length){
-    var _reqMsg='Required field'+(_missingReq.length>1?'s':'')+' not filled in:\n'+
-      _missingReq.slice(0,8).map(function(m){return '\u2022 '+m.item+' \u2014 '+m.field;}).join('\n')+
-      (_missingReq.length>8?'\n\u2026and '+(_missingReq.length-8)+' more':'')+'\n\nSave anyway?';
-    if(!confirm(_reqMsg))return;
-  }
-  var _phs=_findPlaceholderDescriptions(curBill.billingData);
-  if(_phs.length){
-    if(!confirm('Some descriptions still contain unfilled [placeholders] that would print on the invoice as written:\n'+_phs.slice(0,5).map(function(m){return '\u2022 '+m.item+' \u2014 '+m.text;}).join('\n')+(_phs.length>5?'\n\u2026and '+(_phs.length-5)+' more':'')+'\n\nSave anyway?'))return;
-  }
-  var _ub=_findUnbilledTime(curBill.billingData);
-  if(_ub.length){
-    if(!confirm('Time that will NOT be billed:\n'+_ub.slice(0,5).map(function(m){return '\u2022 '+m.item+' \u2014 '+m.what;}).join('\n')+(_ub.length>5?'\n\u2026and '+(_ub.length-5)+' more':'')+'\n\nThe hours are saved but the switch beside them is off, so no fee is charged. Save anyway?'))return;
-  }
-  var _es=_findEmptySwitches(curBill.billingData);
-  if(_es.length){
-    if(!confirm('Nothing will be billed for:\n'+_es.slice(0,5).map(function(m){return '\u2022 '+m.item+' \u2014 '+m.what;}).join('\n')+(_es.length>5?'\n\u2026and '+(_es.length-5)+' more':'')+'\n\nEnter the time, or switch it off. Save anyway?'))return;
-  }
-  var _unl=_findUnlinkedWork(curBill.billingData);
-  if(_unl.length){
-    if(!confirm('No doctor is named on:\n'+_unl.slice(0,5).map(function(m){return '\u2022 '+m.item+' \u2014 '+m.what;}).join('\n')+(_unl.length>5?'\n\u2026and '+(_unl.length-5)+' more':'')+'\n\nWithout one, this work cannot be credited to a doctor in the reports. Save anyway?'))return;
+  try{_pruneEmptyItems(curBill.billingData);}catch(e){}   // items opened but left empty are not checked
+  try{_refreshStaleDescs(curBill);}catch(e){}             // template descriptions catch up with the details now filled in
+  var _chk=_billSaveChecks(curBill);
+  if(_chk.length){
+    var _txt='Before saving, please check:\n\n'+_chk.map(function(g){return g.title+'\n'+g.rows.slice(0,6).map(function(r){return '\u2022 '+r;}).join('\n')+(g.rows.length>6?'\n\u2022 \u2026and '+(g.rows.length-6)+' more':'')+(g.tip?'\n  '+g.tip:'');}).join('\n\n')+'\n\nSave anyway?';
+    if(!confirm(_txt))return;
   }
   if(_savingBill)return;_savingBill=true;
   try{
@@ -23284,7 +23316,7 @@ body.dash-panel-open .amara-ask-fab{display:none!important;}
   // New version check: browsers (Safari especially, and Amara saved to a phone's home screen) can keep showing
   // an old copy of this page. Every 10 minutes, and when the page comes back into view, look for a newer copy
   // and offer a one-tap reload.
-  var BUILD = '2026-12-23d'; window.AMARA_BUILD = BUILD;
+  var BUILD = '2026-12-25e'; window.AMARA_BUILD = BUILD;
   var seenNewer = '';
   function checkVersion(){
     if (!window.fetch || document.hidden) return;
@@ -23751,6 +23783,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
         return (c ? c + ' new messages' : 'New message') + ' in ' + (cv ? (cv.name || 'a group chat') : 'Messages'); }
       case 'bill_changed': return who + ' changed a bill you entered, while checking';
       case 'leave_request': return who + ' asked for leave';
+      case 'rota_changed': return 'Your rota changed';
       case 'leave_decided': return 'Your leave request was ' + ((n.detail && n.detail.status) || 'answered');
       case 'bell': return who + ' sent you a reminder' + (n.detail && n.detail.overdue ? ': ' + n.detail.overdue + ' overdue task' + (n.detail.overdue === 1 ? '' : 's') : '');
       default: return who + ' sent you a notification';
@@ -23762,6 +23795,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
     if (n.conversation_id){ var c = convs[n.conversation_id]; return c ? (c.kind === 'direct' ? 'Direct message' : c.name || 'Group chat') : 'Messages'; }
     if (n.kind === 'bell') return 'Open your dashboard to see them';
     if (n.kind === 'bill_changed') return [(n.detail && n.detail.bill_no) || 'Bill', n.detail && n.detail.refs].filter(Boolean).join(' · ') + ' · tap to see it';
+    if (n.kind === 'rota_changed' && n.detail) return (n.detail.day ? new Date(n.detail.day + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) + ' · ' : '') + (n.detail.was ? n.detail.was + ' → ' : '') + (n.detail.now || '');
     if (n.kind === 'leave_request' || n.kind === 'leave_decided') return ((n.detail && n.detail.range) || 'Leave') + ' · tap to open People';
     return '';
   }
@@ -23832,6 +23866,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
       closeNotes();
       if (n.kind === 'bill_changed' && n.detail && n.detail.bill_id){ try { window.showPage('bills'); var bb = (window.bills || []).find(function(x){ return String(x.id) === String(n.detail.bill_id); }); if (bb) window.viewBill(bb.id); } catch(x){} }
       else if ((n.kind === 'leave_request' || n.kind === 'leave_decided') && window.amaraOpenPeople) window.amaraOpenPeople('requests');
+      else if (n.kind === 'rota_changed' && window.amaraOpenPeople) window.amaraOpenPeople('rota');
       else if (n.task_id && window.amaraOpenTask) window.amaraOpenTask(n.task_id);
       else if (n.conversation_id && window.amaraOpenChat) window.amaraOpenChat(n.conversation_id, n.message_id);
       else window.showPage('dashboard');
@@ -24963,6 +24998,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
     if (c.has != null) return Array.isArray(v) ? v.indexOf(c.has) >= 0 : String(v || '') === String(c.has);
     return true;
   }
+  var NOTDUR = { date: 1, when: 1, sel: 1, txt: 1, feefield: 1, feetog: 1, pass: 1, tog: 1, ihooh: 1 };
   var ADMIN_ITEMS = { iadm: 1, eadm: 1, uk_admin: 1, admin_uki: 1, admin_gli: 1 };
   var MED_ITEMS = { im: 1, em: 1, uem: 1, gem: 1, uk_med: 1, rx_uki: 1, rx_gli: 1 };
   var CONS_ITEMS = { ic: 1, ec: 1, gec: 1, uec: 1, doctor_uki: 1, doctor_gli: 1, uk_doctor: 1 };
@@ -25011,7 +25047,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
         Object.keys(d).forEach(function(k){
           var m = mins(d[k]); if (!m) return;
           var f = fields.find(function(x){ return x.id === k; });
-          if (f && f.t && f.t !== 'hours') return;
+          if (f && NOTDUR[f.t]) return;   // any {h, m} duration counts (hours, UK / Global 30-min units, new types)
           if (f && !condOk(f, d)) return;                              // switched-off section: not billed, not counted
           if (k === 'dur' && (d.no_consult === true || d.no_consult === 'true')) return;
           var cat = catFor(iid, k, d, lab);
@@ -25033,7 +25069,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
       if (fu.type === 'Admin time'){ var mm = (parseInt(fu.durH) || 0) * 60 + (parseInt(fu.durM) || 0); if (mm) fuTimes.push({ cat: 'Concierge coordination', field: 'Time spent', mins: mm, hours: hrs, who: alias(b.billedBy || ''), d: fu }); }
       if (sd && typeof sd === 'object'){
         var df = def(fu.section === 'External' ? 'ext' : 'int', fu.service) || def('*', fu.service), fields = (df && df.fields) || [];
-        Object.keys(sd).forEach(function(k){ var m = mins(sd[k]); if (!m) return; var f = fields.find(function(x){ return x.id === k; }); if (f && f.t && f.t !== 'hours') return; if (f && !condOk(f, sd)) return;
+        Object.keys(sd).forEach(function(k){ var m = mins(sd[k]); if (!m) return; var f = fields.find(function(x){ return x.id === k; }); if (f && NOTDUR[f.t]) return;   // any {h, m} duration counts (hours, UK / Global 30-min units, new types) if (f && !condOk(f, sd)) return;
           var cat = catFor(fu.service, k, sd, label); fuTimes.push({ cat: cat, field: (f && (f.l || f.label)) || k, mins: m, hours: hoursFor(sd, k, fields), who: whoFor(cat, sd, b), d: sd }); });
         if (!hrs) hrs = hoursFor(sd, 'dur', fields);
       }
@@ -25043,12 +25079,23 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
     });
     // billable lines: the same lines the bill card adds up (frozen prices respected)
     var raw = []; try { var gl = getBillLines(b); raw = (gl.lines || gl || []).slice(); } catch(e){}
-    var lines = [], fuQ = fus.filter(function(f){ return (f.fee && f.fee.amount) > 0; }), usedT = {};
+    var lines = [], fuQ = fus.filter(function(f){ return (f.fee && f.fee.amount) > 0; }), usedT = {}, usedF = {}, usedR = {};
+    var MONI = { jan:'01', feb:'02', mar:'03', apr:'04', may:'05', jun:'06', jul:'07', aug:'08', sep:'09', oct:'10', nov:'11', dec:'12' };
+    var fuPick = function(lbl){
+      var mm = /^Follow-up \((\d{1,2}) ([A-Za-z]{3})[a-z]* (\d{4})\)/.exec(lbl), f = null;
+      if (mm && MONI[mm[2].toLowerCase()]){ var dd = mm[3] + '-' + MONI[mm[2].toLowerCase()] + '-' + (mm[1].length < 2 ? '0' : '') + mm[1];
+        var same = fus.filter(function(x){ return !usedF[x.idx] && x.date === dd; });
+        f = same.find(function(x){ return (x.fee && x.fee.amount) > 0; }) || same[0] || null; }
+      if (!f) f = fuQ.find(function(x){ return !usedF[x.idx]; }) || null;
+      if (f) usedF[f.idx] = 1; return f;
+    };
+    var linkDoc = function(it){ var d = it.d || {}, k = 'rx_dn'; try { if (typeof _linkFieldFor === 'function') k = _linkFieldFor(it.iid); } catch(e){}
+      return alias(d[k] || d.referred_by || d.rx_dn || (/^int/i.test(it.sk) ? (d.dn || d.cn || d.padh_dn) : '') || ''); };
     raw.forEach(function(l){
       if (!l) return; var lbl = String(l.label || ''), amt = +l.amount || 0, cur = l.cur || 'AED';
       var o = { label: lbl, amt: amt, cur: cur, ext: !!l.external, disc: !!l.isDiscount, tax: !!l.tax, gw: !!l.isGoodwill, fu: false, date: arr, hours: normH(lbl), mins: 0, desc: l.desc || '', cat: '' };
       if (/^Follow-up \(/.test(lbl)){
-        var f = fuQ.shift(); o.fu = true;
+        var f = fuPick(lbl); o.fu = true;
         if (f){ o.date = f.date; o.hours = o.hours || f.hours; o.fuIdx = f.idx; o.clin = alias((f.d && (f.d.dn || f.d.cn || f.d.padh_dn)) || ''); o.nurse = alias((f.d && (f.d.nu || f.d.nn)) || ''); o.prov = f.d ? (placeOf(f.d) || String(f.d.labwhere || '').trim()) : ''; o.mins = f.times.reduce(function(s, t){ return s + t.mins; }, 0); var _ft = times.find(function(t){ return t.fu && t.fuIdx === f.idx; }); if (_ft){ _ft.amt = (_ft.amt || 0) + amt; _ft.cur = cur; o.tref = _ft; } o.label = 'Follow-up — ' + f.label; o.desc = f.desc; }
       } else {
         // which item this line came from (longest item name the line starts with) → its date, hours and time
@@ -25059,6 +25106,12 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
         var cands = times.filter(function(t){ return !t.fu && !usedT[times.indexOf(t)] && (best ? t.iid === best.iid && t.sk === best.sk : (l._sk ? t.sk === l._sk : true)) && (tk === 'padh' ? t.cat === 'Physician admin time' : tk === 'adh' ? (t.cat === 'Concierge coordination' || t.cat === 'Medication admin time') : t.cat === 'Consultation' || t.cat === 'Nurse visit'); });
         if (best){ o.date = best.date || arr; o.item = best.label; o.clin = alias(best.d.dn || best.d.cn || best.d.padh_dn || ''); o.nurse = alias(best.d.nu || best.d.nn || ''); o.prov = placeOf(best.d) || String(best.d.labwhere || best.d.lab || '').trim(); if (!o.hours) o.hours = tk === 'padh' ? normH(best.d.padh_h) : tk === 'adh' ? (normH(best.d.adh_h) || normH(best.d.ph2)) : (normH(best.d.ch) || normH(best.d.nv) || normH(best.d.ph2) || normH(best.d.when));
           if (!tk && /physician services|consult/i.test(lbl) && (best.d.dn || best.d.cn)){ var _dn = String(best.d.dn || best.d.cn).trim(); o.desc = o.desc || [best.d.ct, best.d.mode].filter(Boolean).join(' ') + ' consultation with ' + (typeof _withDr === 'function' ? _withDr(_dn) : _dn); } if (/medication/i.test(lbl) && best.d.meds) o.desc = o.desc || String(best.d.meds).trim(); }
+        if (/referral|re-?reporting|report review/i.test(lbl)){
+          var isRR = /re-?reporting|report review/i.test(lbl), hasRf = function(it){ var d = it.d || {}; return isRR ? !!(d.rr && +d.rr.amount > 0) : (d.rf === true || d.rf === 'true' || d.ref === true || d.ref === 'true' || d.urf === true || d.urf === 'true'); };
+          var rit = best && hasRf(best) && !usedR[(isRR ? 'rr|' : 'rf|') + best.sk + '|' + best.iid] ? best : null;
+          if (!rit) rit = items.find(function(it){ return hasRf(it) && !usedR[(isRR ? 'rr|' : 'rf|') + it.sk + '|' + it.iid] && (!l._sk || it.sk === l._sk); }) || items.find(function(it){ return hasRf(it) && !usedR[(isRR ? 'rr|' : 'rf|') + it.sk + '|' + it.iid]; }) || null;
+          if (rit){ usedR[(isRR ? 'rr|' : 'rf|') + rit.sk + '|' + rit.iid] = 1; o.rdoc = linkDoc(rit); if (!o.date || o.date === arr) o.date = rit.date || arr; }
+        } else if (/medication/i.test(lbl) && best && best.d.rx_dn) o.rdoc = alias(best.d.rx_dn);
         if (cands.length && (tk || /consult|physician services|nurs|visit/i.test(lbl))){ var t0 = cands[0]; usedT[times.indexOf(t0)] = 1; o.mins = t0.mins; t0.amt = (t0.amt || 0) + amt; t0.cur = cur; o.tref = t0; if (!o.hours) o.hours = t0.hours; }
       }
       o.cat = lineCat(o);
@@ -26505,6 +26558,9 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
      with its checks, price lists, freeze and backup, moves to "Checks & tools" unchanged. Reads bills only. -->
 <style>
 #rh{padding:4px 2px 30px;--rhn:#021620}
+.sub-pill.rh-own{border-style:dashed}
+.sub-pill.rh-own::before{content:'\1F512  ';font-size:10px}
+.sub-pill.rh-own:first-of-type,.sub-nav .sub-pill:not(.rh-own)+.sub-pill.rh-own{margin-left:14px}
 #rh .rh-top{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
 #rh .rh-h{font:italic 500 28px var(--serif);margin:0 10px 0 2px}
 #rh .rh-seg{display:inline-flex;border:1px solid var(--bo2);border-radius:99px;overflow:hidden;background:var(--wh)}
@@ -26516,6 +26572,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
 #rh .rh-q{font:12px var(--sans);padding:7px 12px;border:1px solid var(--bo2);border-radius:99px;background:#fff;width:210px}
 #rh .rh-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 12px}
 #rh .rh-lbl{font-size:9.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--m2);margin-right:2px}
+#rh .rh-vsel{font:600 13px var(--sans);padding:7px 30px 7px 12px;border-radius:99px;border:1px solid var(--bo2);background:var(--wh);color:var(--tx);cursor:pointer;text-transform:none;letter-spacing:0}
 #rh .rh-chip{font:500 12px var(--sans);padding:6px 12px;border-radius:99px;border:1px solid var(--bo2);background:var(--wh);cursor:pointer;color:var(--tx)}
 #rh .rh-chip.on{background:var(--rhn);color:#fff;border-color:var(--rhn)}
 #rh .rh-tag{display:inline-flex;align-items:center;gap:5px;font-size:11px;background:var(--ocb,#FCF4E3);color:#7A5418;border-radius:99px;padding:3px 6px 3px 10px}
@@ -26606,9 +26663,27 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
   function regionOf(br, al){ var a = String(al || '').trim(); a = /^int/i.test(a) ? 'International' : /^(local|inside)/i.test(a) ? 'Local' : /^outside/i.test(a) ? 'Outside UAE' : a; return (br || 'UAE') + (a ? ' \u00b7 ' + a : ''); }
   // Who a line belongs to: the clinician who did timed work; else the doctor / nurse named on the item;
   // else, for things the concierge team arranges (medication, courier, referrals, labs, fees, VAT…), the person who billed it.
+  // Amara doctors list; names typed differently ("Elizabeth", "Dr. Vaibhav Sharma") are matched to it
+  function roster(){ var R = []; try { R = (CFG.doctors || []).map(function(d){ var n = String(typeof d === 'string' ? d : (d && d.name) || '').trim(); try { return typeof _resolveAlias === 'function' ? _resolveAlias(n) : n; } catch(e){ return n; } }).filter(Boolean); } catch(e){} return R; }
+  function nrm(x){ return String(x || '').toLowerCase().replace(/^(dr|doctor|prof|professor)\.?\s+/, '').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim(); }
+  function canon(n, R){ n = String(n || '').trim(); if (!n) return ''; R = R || roster(); var k = nrm(n); for (var i = 0; i < R.length; i++) if (nrm(R[i]) === k || (nrm(R[i]) && k.indexOf(nrm(R[i]) + ' ') === 0)) return R[i];
+    if (k && k.indexOf(' ') < 0 && k.length > 2){ var hit = R.filter(function(r){ return nrm(r).split(' ').indexOf(k) >= 0; }); if (hit.length === 1) return hit[0]; } return n; }
+  // the Amara doctor a bill belongs to when an item names none: the doctor who billed it, or the only Amara doctor on the bill
+  function billDoc(m, R){
+    if (m._doc !== undefined) return m._doc; var by = canon(m.by, R), set = {};
+    if (R.indexOf(by) >= 0) return (m._doc = by);
+    m.times.forEach(function(t){ if (t.cat === 'Consultation' || t.cat === 'Physician admin time'){ var c = canon(t.who, R); if (R.indexOf(c) >= 0) set[c] = 1; } });
+    m.lines.forEach(function(l){ [l.clin, l.rdoc].forEach(function(x){ var c = canon(x, R); if (R.indexOf(c) >= 0) set[c] = 1; }); });
+    var k = Object.keys(set); return (m._doc = k.length === 1 ? k[0] : '');
+  }
+  // Who a line belongs to. Referrals and medication: the referring / prescribing Amara doctor (the concierge time on
+  // them stays with the concierge). Consultations and physician admin time: the doctor named on the item.
   function personFor(dept, t, l, m, side){
+    var R = roster();
+    if (dept === 'Referrals') return canon(l.rdoc, R) || billDoc(m, R) || 'No doctor named';
+    if (dept === 'Medication') return m.by || 'Not set';           // the concierge arranges it; the doctor gets a prescription count
+    if (dept === 'Doctors') return canon((t && t.who) || l.clin, R) || billDoc(m, R) || 'No doctor named';
     if (t && t.who) return t.who;
-    if (dept === 'Doctors') return l.clin || 'No doctor named';
     if (dept === 'Nursing') return l.nurse || l.clin || 'No nurse named';
     if (side === 'External') return l.prov || l.clin || 'Provider not named';      // labs, scans, fees settled: the provider
     return m.by || 'Not set';
@@ -26639,7 +26714,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
       var inv = m.inv ? 'Invoiced' : m.so ? 'SO only' : 'Not invoiced', covered = new Set(), fuWho = {};
       m.times.forEach(function(t){ if (t.fu && fuWho[t.fuIdx] == null) fuWho[t.fuIdx] = t; });
       m.lines.forEach(function(l){ if (l.tref) covered.add(l.tref); if (l.fu && l.fuIdx != null) m.times.forEach(function(t){ if (t.fu && t.fuIdx === l.fuIdx) covered.add(t); }); });
-      var base = { id: m.id, no: m.no, patient: label(m.patient), pname: m.patient, code: m.code, team: m.by || 'Not set', branch: m.branch, status: m.status, inv: inv, ref: m.inv || m.so || '', ri: m.ri || 'None', created: m.created };
+      var base = { id: m.id, no: m.no, patient: label(m.patient), pname: m.patient, code: m.code, team: m.by || 'Not set', branch: m.branch, status: m.status, inv: inv, ref: m.inv || m.so || '', ri: m.ri || 'None', created: m.created, gw: /goodwill/i.test(String((((m.b && m.b.billingData) || {})._discount || (m.b && m.b.discount) || {}).type || '')) };
       m.lines.forEach(function(l){
         var cat = l.cat, t = l.tref || (l.fu ? fuWho[l.fuIdx] : null);
         if (l.fu){ var sub = typeof lc === 'function' ? lc({ label: String(l.label || '').replace(/^Follow-up\s*[\u2014-]\s*/, '') }) : 'Other'; if (sub === 'Other' && t) sub = t.cat; cat = sub === 'Follow-up' ? 'Other' : sub; }
@@ -26647,7 +26722,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
         if (dept === 'Other' && /fee settled|settlement|third.?party payment|paid to/i.test((l.label || '') + ' ' + (l.desc || ''))) dept = 'Fees & settlement';
         var side = sideOf(dept, l.ext || (t && t.ext), cat === 'Physician admin time' || (t && t.cat === 'Physician admin time') ? 'Physician admin time' : cat);
         out.push(Object.assign({}, base, { kind: 'line', date: l.date || m.arr, dept: dept, item: l.label, desc: l.desc || '', amt: +l.amt || 0, cur: l.cur || 'AED', vat: !!l.tax,
-          mins: (l.tref || l.fu) ? (l.mins || 0) : 0, hours: l.hours || (t && t.hours) || '', person: personFor(dept, t, l, m, side),
+          mins: (l.tref || l.fu) ? (l.mins || 0) : 0, hours: l.hours || (t && t.hours) || '', person: personFor(dept, t, l, m, side), rx: dept === 'Medication' ? canon(l.rdoc) : '',
           side: side, region: regionOf(m.branch, t && t.al), place: (t && t.place) || '', fu: l.fu ? 'Follow-up' : 'Main bill', fuKey: l.fu ? m.id + '#' + l.fuIdx : '' }));
       });
       // every doctor consultation is accounted for: external ones the patient pays directly, and internal ones that charge nothing
@@ -26660,18 +26735,20 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
           var ext = !!EXTC[iid], who = '';
           try { who = (typeof _resolveAlias === 'function' ? _resolveAlias(d.dn || d.cn || '') : (d.dn || d.cn || '')); } catch(x){ who = d.dn || d.cn || ''; }
           out.push(Object.assign({}, base, { kind: ext ? 'arranged' : 'gap', date: (String(d.arr_date || '').slice(0, 10)) || m.arr, dept: 'Doctors', item: ext ? 'Consultation arranged (doctor\u2019s fee paid by the patient)' : 'Consultation NOT charged', desc: [d.ct, d.mode].filter(Boolean).join(' \u00b7 ') + (ext ? '' : (d.ct ? '' : ' \u00b7 no consultation type') + ' \u00b7 no duration or fee on the item'),
-            amt: 0, cur: '', vat: false, mins: 0, hours: '', person: who || (ext ? 'Provider not named' : 'No doctor named'), side: ext ? 'External' : 'Internal', region: regionOf(m.branch, d.al), place: String(d.hospital || d.facility || '').trim(), fu: 'Main bill', fuKey: '' }));
+            amt: 0, cur: '', vat: false, mins: 0, hours: '', person: (ext ? who : (canon(who) || billDoc(m, roster()))) || (ext ? 'Provider not named' : 'No doctor named'), side: ext ? 'External' : 'Internal', region: regionOf(m.branch, d.al), place: String(d.hospital || d.facility || '').trim(), fu: 'Main bill', fuKey: '' }));
         }); });
       })();
       m.times.forEach(function(t){
         if (covered.has(t)) return;
         var dept = deptOf(t.cat === 'Medication admin time' ? 'Concierge coordination' : t.cat);
         out.push(Object.assign({}, base, { kind: 'time', date: t.date || m.arr, dept: dept, item: t.item || t.cat, desc: ({ dur: 'Time spent', adh: 'Concierge time', padh: 'Physician admin time' })[t.field] || t.field || '', amt: 0, cur: '', vat: false, mins: t.mins || 0, hours: t.hours || '',
-          person: t.who || (dept === 'Doctors' ? 'No doctor named' : dept === 'Nursing' ? 'No nurse named' : m.by || 'Not set'), side: sideOf(dept, t.ext, t.cat), region: regionOf(m.branch, t.al), place: t.place || '', fu: t.fu ? 'Follow-up' : 'Main bill', fuKey: t.fu ? m.id + '#' + t.fuIdx : '' }));
+          person: dept === 'Doctors' ? (canon(t.who) || billDoc(m, roster()) || 'No doctor named') : (t.who || (dept === 'Nursing' ? 'No nurse named' : m.by || 'Not set')), side: sideOf(dept, t.ext, t.cat), region: regionOf(m.branch, t.al), place: t.place || '', fu: t.fu ? 'Follow-up' : 'Main bill', fuKey: t.fu ? m.id + '#' + t.fuIdx : '' }));
       });
     });
     var preg = {}; try { (window.patients || []).forEach(function(p){ var k = String(p.name || '').trim().toLowerCase(); if (k && !preg[k]) preg[k] = p.region || 'UAE'; }); } catch(e){}
     out.forEach(function(r){ r.pregion = preg[String(r.pname || '').trim().toLowerCase()] || 'Not set'; r.tgroup = staffGroup(r.team); r.pgroup = r.side === 'External' ? 'External providers' : staffGroup(r.person); });
+    var fuAmt = {}; out.forEach(function(r){ if (r.fuKey){ fuAmt[r.fuKey] = (fuAmt[r.fuKey] || 0) + (r.vat ? 0 : r.amt); } });
+    out.forEach(function(r){ r.fuNoFee = !!(r.fuKey && !(fuAmt[r.fuKey] > 0) && !r.gw); });
     out.forEach(function(r){ r.month = String(r.date || '').slice(0, 7); r.day = String(r.date || '').slice(0, 10); r.week = weekOf(r.day); if (!r.hours) r.hours = r.mins ? 'Not set' : ''; });
     CACHE = { sig: sig, rows: out }; return out;
   }
@@ -26680,7 +26757,15 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
   var MEAS = { rev: 'Revenue', mins: 'Hours', bills: 'Bills', pats: 'Patients', fus: 'Follow-ups' };
   function dval(r, d){ var v = r[d]; if (d === 'month' || d === 'week' || d === 'day') return v || ''; return v == null || v === '' ? (d === 'place' ? 'Not stated' : d === 'hours' ? 'No time' : '\u2014') : v; }
   function dshow(d, v){ return d === 'month' ? mShow(v) : d === 'week' ? (v ? 'Week of ' + dShow(v) : '\u2014') : d === 'day' ? dShow(v) : v; }
+  var FIX = {
+    nodoc: ['No doctor named', 'Referral fees, consultations or physician admin time with no Amara doctor', function(r){ return r.person === 'No doctor named'; }],
+    norx: ['Medication with no prescribing doctor', 'Medication arranged with no prescribing / referring doctor named', function(r){ return r.dept === 'Medication' && r.kind === 'line' && !r.rx; }],
+    nohours: ['Time with no In / Out of Hours', 'Time typed without choosing In Hours or Out of Hours', function(r){ return r.mins > 0 && r.hours === 'Not set'; }],
+    funone: ['Follow-ups not charged', 'Follow-ups with no fee (bills marked goodwill are left out)', function(r){ return r.fuNoFee; }],
+    gaps: ['Internal consultations not charged', 'An internal doctor\u2019s consultation with no duration or fee', function(r){ return r.kind === 'gap'; }]
+  };
   function ok(r, skip, noDates){
+    if (S.fix && FIX[S.fix] && !FIX[S.fix][2](r)) return false;
     var dt = S.basis === 'created' ? r.created : r.date;
     if (!noDates){ if (S.from && (!dt || dt < S.from)) return false; if (S.to && (!dt || dt > S.to)) return false; }
     if (!S.vat && r.vat) return false;
@@ -26703,18 +26788,15 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
     var nf = Object.keys(S.eq).filter(function(k){ return S.eq[k] !== '' && S.eq[k] != null; }).length + (S.basis === 'created' ? 1 : 0) + (S.vat ? 1 : 0);
     var per = (PRESETS.find(function(p){ return p[0] === S.preset; }) || [0, ''])[1];
     var h = '<div id="rh"><div class="rh-top"><span class="rh-h">Reports</span><div class="rh-seg">' +
-      [['summary','Summary'],['intext','Internal & external'],['viewby','View by'],['pivot','Pivot'],['list','Full list']].map(function(m){ return '<button data-mode="' + m[0] + '" class="' + (S.mode === m[0] ? 'on' : '') + '">' + m[1] + '</button>'; }).join('') +
-      '</div><div class="rh-seg" title="Internal: concierge time, our doctors and nurses, medication, referrals. External: labs, scans, outside doctors and nurses, fees settled, courier.">' +
-      [['','All'],['Internal','Internal arrangements'],['External','External arrangements']].map(function(x){ return '<button data-side="' + x[0] + '" class="' + ((S.eq.side || '') === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') +
+      [['summary','Summary'],['intext','Internal & external'],['pivot','Pivot'],['list','Full list']].map(function(m){ return '<button data-mode="' + m[0] + '" class="' + (S.mode === m[0] || (m[0] === 'summary' && S.mode === 'viewby') ? 'on' : '') + '">' + m[1] + '</button>'; }).join('') +
       '</div><span class="rh-sp"></span><button class="rh-b' + (nf || S.preset !== 'all' ? ' dk' : '') + '" id="rh-fs">\u26b2 ' + E(per) + (S.preset === 'custom' ? ' ' + E(dShow(S.from) + ' \u2013 ' + dShow(S.to)) : '') + ' \u00b7 Filter &amp; sort' + (nf ? ' \u00b7 ' + nf : '') + '</button>' +
       '<input class="rh-q" id="rh-q" type="search" placeholder="Search bill, patient, person, item\u2026" value="' + E(S.q) + '">' +
-      '<button class="rh-b" id="rh-views">\u2605 Views \u25be</button><button class="rh-b" id="rh-pr">Print</button><button class="rh-b dk" id="rh-xl">\u2193 Excel</button></div>';
-    var tags = Object.keys(S.eq).filter(function(k){ return k !== 'side' && S.eq[k] !== '' && S.eq[k] != null; });
-    if (tags.length) h += '<div class="rh-chips"><span class="rh-lbl">Filtered</span>' + tags.map(function(k){ return '<span class="rh-tag">' + E(DIMS[k] || k) + ': <b>' + E(dshow(k, S.eq[k])) + '</b><button data-untag="' + k + '" title="Remove">\u00d7</button></span>'; }).join('') + '<a class="lk" id="rh-clear" style="margin-left:6px">Clear all</a></div>';
+      '<button class="rh-b dk" id="rh-exp">\u2193 Export \u25be</button></div>';
+    var tags = Object.keys(S.eq).filter(function(k){ return S.eq[k] !== '' && S.eq[k] != null; });
+    if (tags.length || (S.fix && FIX[S.fix])) h += '<div class="rh-chips"><span class="rh-lbl">Filtered</span>' + (S.fix && FIX[S.fix] ? '<span class="rh-tag" style="background:#FCEAEA;border-color:#E5B4B4">Needs fixing: <b>' + E(FIX[S.fix][0]) + '</b><button data-unfix="1" title="Remove">\u00d7</button></span>' : '') + tags.map(function(k){ return '<span class="rh-tag">' + E(k === 'side' ? 'Arrangements' : (DIMS[k] || k)) + ': <b>' + E(dshow(k, S.eq[k])) + '</b><button data-untag="' + k + '" title="Remove">\u00d7</button></span>'; }).join('') + '<a class="lk" id="rh-clear" style="margin-left:6px">Clear all</a></div>';
     h += kpis(rows);
-    if (S.mode === 'summary') h += summary(rows);
+    if (S.mode === 'summary' || S.mode === 'viewby') h += summary(rows) + viewby(rows);
     else if (S.mode === 'intext') h += intext(rows);
-    else if (S.mode === 'viewby') h += viewby(rows);
     else if (S.mode === 'pivot') h += pivot(rows);
     else h += list(rows);
     h += '</div>';
@@ -26722,14 +26804,16 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
   }
   function kpis(rows){
     var a = agg(rows), fuN = a.fus.size, noFee = 0, seenFu = {};
-    rows.forEach(function(r){ if (r.fuKey && !seenFu[r.fuKey]) seenFu[r.fuKey] = { amt: 0 }; if (r.fuKey && !r.vat) seenFu[r.fuKey].amt += r.amt; });
-    Object.keys(seenFu).forEach(function(k){ if (!(seenFu[k].amt > 0)) noFee++; });
+    var gwFee = 0; rows.forEach(function(r){ if (r.fuKey && !seenFu[r.fuKey]) seenFu[r.fuKey] = { amt: 0, gw: r.gw }; if (r.fuKey && !r.vat) seenFu[r.fuKey].amt += r.amt; });
+    Object.keys(seenFu).forEach(function(k){ if (!(seenFu[k].amt > 0)){ if (seenFu[k].gw) gwFee++; else noFee++; } });
     return '<div class="rh-kpis">' +
-      '<div class="rh-k"><span>Revenue' + (S.vat ? ' (with VAT)' : ' (before VAT)') + '</span><b class="sm">' + totText(a.rev) + '</b></div>' +
+      (function(){ var cs = curs(a.rev), mc = cs.indexOf('AED') >= 0 ? 'AED' : cs[0]; var more = cs.filter(function(c){ return c !== mc; });
+        return '<div class="rh-k"><span>Revenue' + (S.vat ? ' (with VAT)' : ' (before VAT)') + '</span><b class="sm">' + (mc ? money(a.rev[mc], mc) : '<span class="muted">\u2014</span>') + '</b>' +
+          (more.length ? (S.allCur ? '<small>' + more.map(function(c){ return money(a.rev[c], c); }).join('<br>') + ' <a class="lk" data-curs="0">less</a></small>' : '<small><a class="lk" data-curs="1">+ ' + more.length + ' more currenc' + (more.length === 1 ? 'y' : 'ies') + '</a></small>') : '') + '</div>'; })() +
       '<div class="rh-k"><span>VAT</span><b class="sm">' + (S.vat ? totText(a.vat) : '<a class="lk" id="rh-vaton">Include VAT</a>') + '</b></div>' +
       '<div class="rh-k"><span>Hours</span><b>' + hm(a.mins) + '</b><small>' + (Math.round(a.mins / 60 * 10) / 10) + ' hours</small></div>' +
       '<div class="rh-k"><span>Bills \u00b7 patients</span><b>' + a.bills.size + ' \u00b7 ' + a.pats.size + '</b></div>' +
-      '<div class="rh-k"><span>Follow-ups</span><b>' + fuN + '</b><small>' + (curs(a.fuRev).length ? totText(a.fuRev, ' \u00b7 ') : 'no fees') + (noFee ? ' \u00b7 <span style="color:#963030;font-weight:700">' + noFee + ' not charged</span>' : '') + '</small></div></div>';
+      '<div class="rh-k"><span>Follow-ups</span><b>' + fuN + '</b><small>' + (curs(a.fuRev).length ? totText(a.fuRev, ' \u00b7 ') : 'no fees') + (noFee ? ' \u00b7 <a class="lk" data-funone="1" style="color:#963030;font-weight:700" title="Follow-ups with time typed but no fee on the bill">' + noFee + ' not charged</a>' : '') + (gwFee ? ' \u00b7 <span title="On bills marked Out of goodwill \u2014 not billing">' + gwFee + ' goodwill</span>' : '') + '</small></div></div>';
   }
   function curSel(rows){ var cs = curs(agg(rows).rev); if (cs.length < 2 && !S.cur) return ''; var c = mainCur(rows); return '<label class="rh-lbl" style="display:inline-flex;gap:6px;align-items:center">Currency <select data-set="cur" style="font:12px var(--sans);padding:3px 6px;border-radius:7px;border:1px solid var(--bo2)">' + cs.concat(S.cur && cs.indexOf(S.cur) < 0 ? [S.cur] : []).map(function(x){ return '<option' + (x === c ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></label>'; }
   function card(title, d, rows, meas, n, note){
@@ -26742,19 +26826,26 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
   }
   function summary(rows){
     var cur = mainCur(rows), money2 = rows.filter(function(r){ return !r.vat; });
-    var fus = {}; rows.forEach(function(r){ if (!r.fuKey) return; var f = fus[r.fuKey] || (fus[r.fuKey] = { id: r.id, no: r.no, patient: r.patient, date: r.date, item: r.item, amt: {} }); if (!r.vat && r.amt) add(f.amt, r.cur, r.amt); });
+    var fus = {}; rows.forEach(function(r){ if (!r.fuKey) return; var f = fus[r.fuKey] || (fus[r.fuKey] = { id: r.id, no: r.no, patient: r.patient, date: r.date, item: r.item, amt: {}, gw: r.gw }); if (!r.vat && r.amt) add(f.amt, r.cur, r.amt); });
     var fl = Object.keys(fus).map(function(k){ return fus[k]; }).sort(function(a, b){ return String(b.date).localeCompare(String(a.date)); });
-    var notCh = fl.filter(function(f){ return !curs(f.amt).length; });
+    var notCh = fl.filter(function(f){ return !curs(f.amt).length && !f.gw; }), gwN = fl.filter(function(f){ return !curs(f.amt).length && f.gw; }).length;
     var fuCard = '<div class="rh-card"><div class="rh-ch"><h3>Follow-ups</h3><span class="rh-sp"></span><a data-fuopen="1">Open all \u2192</a></div><div class="rh-bl">' +
       (fl.length ? '<div class="rh-li"><span>' + fl.length + ' follow-up' + (fl.length === 1 ? '' : 's') + ' in this period</span><span>' + totText(agg(rows.filter(function(r){ return r.fuKey; })).rev, ' \u00b7 ') + '</span></div>' +
-        (notCh.length ? '<div class="rh-li" style="color:#963030;font-weight:700"><span>\u26a0 ' + notCh.length + ' not charged</span><span><a class="lk" data-funone="1">See them</a></span></div>' : '') +
-        fl.slice(0, 5).map(function(f){ return '<div class="rh-li"><span><a class="lk" data-open="' + E(f.id) + '">' + E(f.no) + '</a> ' + E(f.patient) + ' <span class="muted">' + E(dShow(f.date)) + '</span></span><span>' + (curs(f.amt).length ? totText(f.amt, ' \u00b7 ') : '<span style="color:#963030">not charged</span>') + '</span></div>'; }).join('')
+        (notCh.length ? '<div class="rh-li" style="color:#963030;font-weight:700"><span>\u26a0 ' + notCh.length + ' not charged</span><span><a class="lk" data-funone="1">See them</a></span></div>' : '') + (gwN ? '<div class="rh-li muted"><span>' + gwN + ' on goodwill bills (no fee, as agreed)</span><span></span></div>' : '') +
+        fl.slice(0, 5).map(function(f){ return '<div class="rh-li"><span><a class="lk" data-open="' + E(f.id) + '">' + E(f.no) + '</a> ' + E(f.patient) + ' <span class="muted">' + E(dShow(f.date)) + '</span></span><span>' + (curs(f.amt).length ? totText(f.amt, ' \u00b7 ') : f.gw ? '<span class="muted">goodwill</span>' : '<span style="color:#963030">not charged</span>') + '</span></div>'; }).join('')
         : '<div class="muted" style="padding:6px 0">No follow-ups in this period.</div>') + '</div></div>';
     return '<div style="display:flex;justify-content:flex-end;margin:-4px 0 8px">' + curSel(money2) + '</div><div class="rh-cards">' +
       card('Revenue by department', 'dept', money2, 'rev', 8) + card('Top patients', 'patient', money2, 'rev', 6) + card('By team (billed by)', 'team', money2, 'rev', 6) +
       card('Hours by person', 'person', rows, 'mins', 6, 'Who did the work: doctors, nurses and concierge time') + card('By location', 'region', money2, 'rev', 6) + card('Monthly revenue', 'month', money2, 'rev', 12) +
-      docCard(rows) + fuCard + card('Internal and external', 'side', money2, 'rev', 2) + card('Invoice state', 'inv', money2, 'rev', 3, 'Payments and chasing are in Accounts') +
+      fixCard(rows) + docCard(rows) + fuCard + card('Internal and external', 'side', money2, 'rev', 2) + card('Invoice state', 'inv', money2, 'rev', 3, 'Payments and chasing are in Accounts') +
       '</div>';
+  }
+  function fixCard(rows){
+    var L = Object.keys(FIX).map(function(k){ var hit = rows.filter(FIX[k][2]); return [k, hit.length, new Set(hit.map(function(r){ return r.id; })).size]; });
+    var any = L.some(function(x){ return x[1]; });
+    return '<div class="rh-card"' + (any ? ' style="border-color:#E5B4B4"' : '') + '><div class="rh-ch"><h3>Needs fixing</h3><span class="rh-sp"></span>' + (any ? '' : '<span style="color:#4F7A4B;font-size:12px">\u2713 All clear</span>') + '</div><div class="rh-bl">' +
+      L.map(function(x){ return '<div class="rh-li"' + (x[1] ? '' : ' style="opacity:.55"') + '><span title="' + E(FIX[x[0]][1]) + '">' + (x[1] ? '\u26a0 ' : '\u2713 ') + E(FIX[x[0]][0]) + '</span><span>' + (x[1] ? '<a class="lk" data-fix="' + x[0] + '" style="color:#963030;font-weight:700">' + x[2] + ' bill' + (x[2] === 1 ? '' : 's') + ' \u2192</a>' : '0') + '</span></div>'; }).join('') +
+      '<div class="muted" style="font-size:11px;margin-top:6px">Open a bill from the list to fix it; the report updates when it is saved.</div></div></div>';
   }
   function docCard(rows){
     var gaps = rows.filter(function(r){ return r.kind === 'gap'; }), arr = rows.filter(function(r){ return r.kind === 'arranged'; });
@@ -26831,27 +26922,29 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
     var key = function(g){ var c = S.sortBy; if (c === 'name') return d === 'month' ? g.k : String(dshow(d, g.k)).toLowerCase(); if (c === 'rev') return g.a.rev[mainCur(rows)] || 0; if (c.indexOf('rev:') === 0) return g.a.rev[c.slice(4)] || 0; if (c === 'mins') return g.a.mins; return g.a[c] ? g.a[c].size : 0; };
     G.sort(function(a, b){ var x = key(a), y = key(b); return (typeof x === 'string' ? x.localeCompare(y) : x - y) * S.sortDir; });
     var max = Math.max.apply(null, G.map(function(g){ return g.a.mins; }).concat([1]));
-    var h = '<div class="rh-chips"><span class="rh-lbl">View by</span>' + CHIPS.map(function(c){ return '<button class="rh-chip' + (S.by === c ? ' on' : '') + '" data-by="' + c + '">' + E(DIMS[c].replace(/ \(.*\)/, '')) + '</button>'; }).join('') + '</div>';
+    var h = '<div class="rh-chips"><label class="rh-lbl" style="display:inline-flex;gap:8px;align-items:center">View by <select data-set="by" class="rh-vsel">' + CHIPS.map(function(c){ return '<option value="' + c + '"' + (S.by === c ? ' selected' : '') + '>' + E(DIMS[c].replace(/ \(.*\)/, '')) + '</option>'; }).join('') + '</select></label></div>';
     var th = function(c, l, num){ var on = S.sortBy === c; return '<th class="' + (num ? 'num' : '') + '" data-gsort="' + c + '">' + l + (on ? (S.sortDir > 0 ? ' \u25b2' : ' \u25bc') : '') + '</th>'; };
     h += '<div class="rh-card"><div class="rh-ch"><h3>By ' + E(DIMS[d].toLowerCase()) + '</h3><span class="rh-sp"></span><span class="muted" style="font-size:11px">\u25b8 opens the bills \u00b7 click a name to filter by it</span></div><div class="rh-scroll"><table><thead><tr>' +
-      th('name', DIMS[d]) + th('bills', 'Bills', 1) + th('pats', 'Patients', 1) + th('fus', 'Follow-ups', 1) + th('mins', 'Hours', 1) + '<th style="width:12%"></th>' + cs.map(function(c){ return th('rev:' + c, 'Revenue ' + c, 1); }).join('') + '</tr></thead><tbody>';
+      th('name', DIMS[d]) + th('bills', 'Bills', 1) + th('pats', 'Patients', 1) + th('fus', 'Follow-ups', 1) + (RXC ? '<th class="num" title="Bills where this doctor prescribed the medication. The medication fee and its admin time stay with the concierge who arranged it.">Prescriptions</th>' : '') + th('mins', 'Hours', 1) + '<th style="width:12%"></th>' + cs.map(function(c){ return th('rev:' + c, 'Revenue ' + c, 1); }).join('') + '</tr></thead><tbody>';
+    var RXC = d === 'person', RX = {}; if (RXC) rows.forEach(function(r){ if (r.rx && r.dept === 'Medication' && r.kind === 'line') (RX[r.rx] || (RX[r.rx] = new Set())).add(r.id); });
+    var rxN = function(k){ return RX[k] ? RX[k].size : 0; }, rxCell = function(n){ return RXC ? '<td class="num">' + (n || '<span class="muted">\u2014</span>') + '</td>' : ''; };
     var GRP = d === 'team' ? 'tgroup' : d === 'person' ? 'pgroup' : null, GORD = ['Doctors', 'Concierge', 'Nurses', 'External providers', 'Not set'], lastG = null;
     if (GRP){ var gOf = function(g){ return g.rows[0][GRP]; }; G = G.slice().sort(function(a, b){ var x = GORD.indexOf(gOf(a)), y = GORD.indexOf(gOf(b)); return (x < 0 ? 9 : x) - (y < 0 ? 9 : y); }); }
     G.forEach(function(g){
       if (GRP && g.rows[0][GRP] !== lastG){ lastG = g.rows[0][GRP]; var gr = rows.filter(function(r){ return r[GRP] === lastG; }), ga = agg(gr);
-        h += '<tr class="tot"><td><a class="lk" style="color:var(--tx)" data-drill="' + GRP + '" data-val="' + E(lastG) + '">' + E(lastG) + '</a> <span class="muted" style="font-weight:400">\u00b7 ' + G.filter(function(x){ return x.rows[0][GRP] === lastG; }).length + '</span></td><td class="num">' + ga.bills.size + '</td><td class="num">' + ga.pats.size + '</td><td class="num">' + (ga.fus.size || '') + '</td><td class="num">' + hm(ga.mins) + '</td><td></td>' + cs.map(function(c){ return '<td class="num">' + (ga.rev[c] ? money(ga.rev[c]) : '') + '</td>'; }).join('') + '</tr>'; }
+        h += '<tr class="tot"><td><a class="lk" style="color:var(--tx)" data-drill="' + GRP + '" data-val="' + E(lastG) + '">' + E(lastG) + '</a> <span class="muted" style="font-weight:400">\u00b7 ' + G.filter(function(x){ return x.rows[0][GRP] === lastG; }).length + '</span></td><td class="num">' + ga.bills.size + '</td><td class="num">' + ga.pats.size + '</td><td class="num">' + (ga.fus.size || '') + '</td>' + rxCell(G.filter(function(x){ return x.rows[0][GRP] === lastG; }).reduce(function(sm, x){ return sm + rxN(x.k); }, 0)) + '<td class="num">' + hm(ga.mins) + '</td><td></td>' + cs.map(function(c){ return '<td class="num">' + (ga.rev[c] ? money(ga.rev[c]) : '') + '</td>'; }).join('') + '</tr>'; }
       var open = !!S.open[g.k];
-      h += '<tr><td><a class="lk" data-tog="' + E(g.k) + '" style="color:var(--m2);margin-right:6px">' + (open ? '\u25be' : '\u25b8') + '</a><a class="lk" style="color:var(--tx);font-weight:600" data-drill="' + d + '" data-val="' + E(g.k) + '">' + E(dshow(d, g.k)) + '</a></td><td class="num">' + g.a.bills.size + '</td><td class="num">' + g.a.pats.size + '</td><td class="num">' + (g.a.fus.size || '<span class="muted">\u2014</span>') + '</td><td class="num">' + (g.a.mins ? hm(g.a.mins) : '<span class="muted">\u2014</span>') + '</td><td><div class="rh-bar" style="width:' + Math.round(g.a.mins / max * 100) + '%;background:#8FA9BC"></div></td>' + cs.map(function(c){ return '<td class="num">' + (g.a.rev[c] ? money(g.a.rev[c]) : '<span class="muted">\u2014</span>') + '</td>'; }).join('') + '</tr>';
+      h += '<tr><td><a class="lk" data-tog="' + E(g.k) + '" style="color:var(--m2);margin-right:6px">' + (open ? '\u25be' : '\u25b8') + '</a><a class="lk" style="color:var(--tx);font-weight:600" data-drill="' + d + '" data-val="' + E(g.k) + '">' + E(dshow(d, g.k)) + '</a></td><td class="num">' + g.a.bills.size + '</td><td class="num">' + g.a.pats.size + '</td><td class="num">' + (g.a.fus.size || '<span class="muted">\u2014</span>') + '</td>' + rxCell(rxN(g.k)) + '<td class="num">' + (g.a.mins ? hm(g.a.mins) : '<span class="muted">\u2014</span>') + '</td><td><div class="rh-bar" style="width:' + Math.round(g.a.mins / max * 100) + '%;background:#8FA9BC"></div></td>' + cs.map(function(c){ return '<td class="num">' + (g.a.rev[c] ? money(g.a.rev[c]) : '<span class="muted">\u2014</span>') + '</td>'; }).join('') + '</tr>';
       if (open){
         var byBill = {}; g.rows.forEach(function(r){ (byBill[r.id] || (byBill[r.id] = [])).push(r); });
         Object.keys(byBill).map(function(id){ return byBill[id]; }).sort(function(a, b){ return String(b[0].date).localeCompare(String(a[0].date)); }).forEach(function(br){
           var a = agg(br), r0 = br[0], items = Array.from(new Set(br.map(function(r){ return r.dept; }))).join(', ');
-          h += '<tr class="sub"><td><a class="lk" data-open="' + E(r0.id) + '">' + E(r0.no) + '</a> \u00b7 ' + E(dShow(r0.date)) + ' \u00b7 ' + E(r0.patient) + ' \u00b7 ' + E(items) + (a.fus.size ? ' <span class="pill fu">' + a.fus.size + ' follow-up' + (a.fus.size > 1 ? 's' : '') + '</span>' : '') + '</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">' + (a.mins ? hm(a.mins) : '') + '</td><td></td>' + cs.map(function(c){ return '<td class="num">' + (a.rev[c] ? money(a.rev[c]) : '') + '</td>'; }).join('') + '</tr>';
+          h += '<tr class="sub"><td><a class="lk" data-open="' + E(r0.id) + '">' + E(r0.no) + '</a> \u00b7 ' + E(dShow(r0.date)) + ' \u00b7 ' + E(r0.patient) + ' \u00b7 ' + E(items) + (a.fus.size ? ' <span class="pill fu">' + a.fus.size + ' follow-up' + (a.fus.size > 1 ? 's' : '') + '</span>' : '') + '</td><td class="num"></td><td class="num"></td><td class="num"></td>' + (RXC ? '<td></td>' : '') + '<td class="num">' + (a.mins ? hm(a.mins) : '') + '</td><td></td>' + cs.map(function(c){ return '<td class="num">' + (a.rev[c] ? money(a.rev[c]) : '') + '</td>'; }).join('') + '</tr>';
         });
       }
     });
     var T = agg(rows);
-    h += '<tr class="tot"><td>Total \u00b7 ' + G.length + '</td><td class="num">' + T.bills.size + '</td><td class="num">' + T.pats.size + '</td><td class="num">' + T.fus.size + '</td><td class="num">' + hm(T.mins) + '</td><td></td>' + cs.map(function(c){ return '<td class="num">' + money(T.rev[c]) + '</td>'; }).join('') + '</tr></tbody></table></div>' + (G.length ? '' : '<div class="rh-note">Nothing matches these filters.</div>') + '</div>';
+    h += '<tr class="tot"><td>Total \u00b7 ' + G.length + '</td><td class="num">' + T.bills.size + '</td><td class="num">' + T.pats.size + '</td><td class="num">' + T.fus.size + '</td>' + rxCell(Object.keys(RX).reduce(function(sm, k){ return sm + RX[k].size; }, 0)) + '<td class="num">' + hm(T.mins) + '</td><td></td>' + cs.map(function(c){ return '<td class="num">' + money(T.rev[c]) + '</td>'; }).join('') + '</tr></tbody></table></div>' + (G.length ? '' : '<div class="rh-note">Nothing matches these filters.</div>') + '</div>';
     return h;
   }
   function pivot(rows){
@@ -26881,7 +26974,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
     var h = '<div class="rh-card"><div class="rh-ch"><h3>Every line</h3><span class="rh-sp"></span><span class="muted" style="font-size:11px">Main bill lines, follow-ups and time typed without a charge \u00b7 click a column to sort</span></div><div class="rh-scroll"><table><thead><tr>' +
       LCOLS.map(function(x){ var on = c === x[0]; return '<th class="' + (x[2] ? 'num' : '') + '" data-lsort="' + x[0] + '">' + x[1] + (on ? (dir > 0 ? ' \u25b2' : ' \u25bc') : '') + '</th>'; }).join('') + '</tr></thead><tbody>';
     shown.forEach(function(r){
-      h += '<tr><td style="white-space:nowrap">' + E(dShow(r.date)) + '</td><td><a class="lk" data-open="' + E(r.id) + '">' + E(r.no) + '</a></td><td>' + E(r.patient) + '</td><td>' + E(r.pregion) + '</td><td>' + E(r.branch) + '</td><td>' + E(r.dept) + '</td><td>' + (r.fuKey ? '<span class="pill fu">Follow-up</span> ' : '') + (r.kind === 'time' ? '<span class="pill tm">Time, not charged</span> ' : '') + (r.kind === 'gap' ? '<span class="pill" style="background:#FCEAEA;color:#963030">Not charged</span> ' : '') + (r.kind === 'arranged' ? '<span class="pill tm">Arranged \u00b7 no fee to us</span> ' : '') + (r.side === 'External' ? '<span class="pill ext">External</span> ' : '') + E(r.item) + (r.desc ? '<div class="muted" style="font-size:11px">' + E(String(r.desc).slice(0, 120)) + '</div>' : '') + '</td><td>' + E(r.person) + '</td><td>' + E(r.team) + '</td><td>' + E(r.region) + '</td><td>' + E(r.place || '\u2014') + '</td><td>' + E(r.hours || '\u2014') + '</td><td class="num">' + (r.mins ? hm(r.mins) : '<span class="muted">\u2014</span>') + '</td><td class="num" style="white-space:nowrap">' + (r.amt ? money(r.amt, r.cur) : '<span class="muted">\u2014</span>') + '</td><td>' + E(r.status) + '</td><td>' + E(r.ref || '\u2014') + '</td></tr>';
+      h += '<tr><td style="white-space:nowrap">' + E(dShow(r.date)) + '</td><td><a class="lk" data-open="' + E(r.id) + '">' + E(r.no) + '</a></td><td>' + E(r.patient) + '</td><td>' + E(r.pregion) + '</td><td>' + E(r.branch) + '</td><td>' + E(r.dept) + '</td><td>' + (r.fuKey ? '<span class="pill fu">Follow-up</span> ' : '') + (r.gw ? '<span class="pill tm">Goodwill</span> ' : '') + (r.kind === 'time' && !r.gw ? '<span class="pill tm">Time, not charged</span> ' : '') + (r.kind === 'gap' ? '<span class="pill" style="background:#FCEAEA;color:#963030">Not charged</span> ' : '') + (r.kind === 'arranged' ? '<span class="pill tm">Arranged \u00b7 no fee to us</span> ' : '') + (r.side === 'External' ? '<span class="pill ext">External</span> ' : '') + E(r.item) + (r.desc ? '<div class="muted" style="font-size:11px">' + E(String(r.desc).slice(0, 120)) + '</div>' : '') + '</td><td>' + E(r.person) + '</td><td>' + E(r.team) + '</td><td>' + E(r.region) + '</td><td>' + E(r.place || '\u2014') + '</td><td>' + E(r.hours || '\u2014') + '</td><td class="num">' + (r.mins ? hm(r.mins) : '<span class="muted">\u2014</span>') + '</td><td class="num" style="white-space:nowrap">' + (r.amt ? money(r.amt, r.cur) : '<span class="muted">\u2014</span>') + '</td><td>' + E(r.status) + '</td><td>' + E(r.ref || '\u2014') + '</td></tr>';
     });
     h += '</tbody></table></div>' + (rows.length > S.shown ? '<div class="rh-more"><button class="rh-b" id="rh-more">Show all ' + rows.length + ' lines</button></div>' : '') + (rows.length ? '' : '<div class="rh-note">Nothing matches these filters.</div>') + '</div>';
     return h;
@@ -26893,7 +26986,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
   function place(el, btn){ var r = btn.getBoundingClientRect(), top = Math.min(r.bottom + 6, window.innerHeight - 200); el.style.top = top + 'px'; el.style.maxHeight = (window.innerHeight - top - 12) + 'px'; el.style.left = Math.max(8, Math.min(window.innerWidth - 345, r.right - 330)) + 'px'; }
   function openFilter(btn){
     closePop(); var all = LAST.all; pop = document.createElement('div'); pop.className = 'rh-pop';
-    var sel = function(d){ var vals = uniq(all.filter(function(r){ return ok(r, d); }), d); var cur = S.eq[d] || ''; if (cur && vals.indexOf(cur) < 0) vals.unshift(cur); return '<label class="r"><span>' + E(DIMS[d]) + '</span><select data-eq="' + d + '"><option value="">All</option>' + vals.map(function(v){ return '<option value="' + E(v) + '"' + (String(v) === String(cur) ? ' selected' : '') + '>' + E(dshow(d, v)) + '</option>'; }).join('') + '</select></label>'; };
+    var sel = function(d){ if (d === 'side') return '<label class="r"><span>Arrangements</span><select data-eq="side"><option value="">All</option><option value="Internal"' + (S.eq.side === 'Internal' ? ' selected' : '') + '>Internal arrangements</option><option value="External"' + (S.eq.side === 'External' ? ' selected' : '') + '>External arrangements</option></select></label>'; var vals = uniq(all.filter(function(r){ return ok(r, d); }), d); var cur = S.eq[d] || ''; if (cur && vals.indexOf(cur) < 0) vals.unshift(cur); return '<label class="r"><span>' + E(DIMS[d]) + '</span><select data-eq="' + d + '"><option value="">All</option>' + vals.map(function(v){ return '<option value="' + E(v) + '"' + (String(v) === String(cur) ? ' selected' : '') + '>' + E(dshow(d, v)) + '</option>'; }).join('') + '</select></label>'; };
     var sortOpts = [['rev','Revenue'],['mins','Hours'],['bills','Bills'],['pats','Patients'],['fus','Follow-ups'],['name','Name / date']];
     pop.innerHTML = '<h4>Period</h4><label class="r"><span>Period</span><select data-f="preset">' + PRESETS.map(function(p){ return '<option value="' + p[0] + '"' + (S.preset === p[0] ? ' selected' : '') + '>' + p[1] + '</option>'; }).join('') + '</select></label>' +
       '<label class="r"><span>From</span><input type="date" data-f="from" value="' + E(S.from) + '"></label><label class="r"><span>To</span><input type="date" data-f="to" value="' + E(S.to) + '"></label>' +
@@ -26912,7 +27005,13 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
       else if (f === 'vat') S.vat = !!t.value; else if (f === 'sortDir') S.sortDir = +t.value; else if (f) S[f] = t.value;
       S.shown = 300; save(); render(); var nb = document.getElementById('rh-fs'); if (nb) openFilter(nb);
     });
-    pop.addEventListener('click', function(e){ var a = e.target.getAttribute('data-pop'); if (a === 'close') closePop(); if (a === 'clear'){ S.eq = {}; S.basis = 'arr'; S.vat = false; save(); closePop(); render(); } });
+    pop.addEventListener('click', function(e){ var a = e.target.getAttribute('data-pop'); if (a === 'close') closePop(); if (a === 'clear'){ S.eq = {}; delete S.fix; S.basis = 'arr'; S.vat = false; save(); closePop(); render(); } });
+  }
+  function openExport(btn){
+    closePop(); pop = document.createElement('div'); pop.className = 'rh-pop'; pop.style.width = '220px';
+    pop.innerHTML = '<div class="vw" data-x="xl">\u2193 Excel (what you see, every sheet)</div><div class="vw" data-x="pr">\u2399 Print / save as PDF</div>';
+    document.body.appendChild(pop); place(pop, btn);
+    pop.addEventListener('click', function(e){ var x = e.target.closest('[data-x]'); if (!x) return; closePop(); if (x.getAttribute('data-x') === 'xl') excel(); else printIt(); });
   }
   function views(){ try { return JSON.parse(localStorage.getItem(VKEY) || '[]'); } catch(e){ return []; } }
   var BUILTIN = [
@@ -26944,7 +27043,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
     });
   }
   function apply(v){ closePop(); S = Object.assign(JSON.parse(JSON.stringify(DEF)), JSON.parse(JSON.stringify(v))); if (!S.eq) S.eq = {}; if (S.preset !== 'custom'){ var r = range(S.preset); S.from = r.f; S.to = r.t; } save(); render(); }
-  document.addEventListener('mousedown', function(e){ if (pop && !pop.contains(e.target) && !e.target.closest('#rh-fs,#rh-views')) closePop(); }, true);
+  document.addEventListener('mousedown', function(e){ if (pop && !pop.contains(e.target) && !e.target.closest('#rh-fs,#rh-views,#rh-exp')) closePop(); }, true);
 
   var deb = null;
   function wire(pg){
@@ -26961,18 +27060,22 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
       var ies = t.closest('[data-ieset]'); if (ies){ var pp = ies.getAttribute('data-ieset').split('|'); S[pp[0]] = pp[1]; save(); return render(); }
       var ie = t.closest('[data-ie]'); if (ie){ var q2 = ie.getAttribute('data-ie').split('|'); S.eq.side = q2[0]; S.eq.dept = q2[1]; S.mode = 'list'; save(); return render(); }
       var iec = t.closest('[data-iec]'); if (iec){ var q3 = iec.getAttribute('data-iec').split('|'); S.eq.side = q3[0]; S.eq.dept = q3[1]; S.eq[q3[2]] = q3[3]; S.mode = 'list'; save(); return render(); }
-      if (t.closest('[data-gaps]')){ S.mode = 'list'; S.q = 'Consultation NOT charged'; save(); return render(); }
+      if (t.closest('[data-gaps]')){ S.fix = 'gaps'; S.mode = 'list'; save(); return render(); }
       if (t.closest('[data-fuopen]')){ S.mode = 'list'; S.eq.fu = 'Follow-up'; save(); return render(); }
-      if (t.closest('[data-funone]')){ S.mode = 'viewby'; S.by = 'patient'; S.eq.fu = 'Follow-up'; S.sortBy = 'rev'; S.sortDir = 1; save(); return render(); }
+      if (t.closest('[data-funone]')){ S.fix = 'funone'; S.mode = 'list'; save(); return render(); }
+      var fx = t.closest('[data-fix]'); if (fx){ S.fix = fx.getAttribute('data-fix'); S.mode = 'list'; S.shown = 300; save(); return render(); }
+      if (t.closest('[data-unfix]')){ delete S.fix; save(); return render(); }
       var ut = t.closest('[data-untag]'); if (ut){ delete S.eq[ut.getAttribute('data-untag')]; save(); return render(); }
       var gs = t.closest('[data-gsort]'); if (gs){ var c = gs.getAttribute('data-gsort'); S.sortDir = S.sortBy === c ? -S.sortDir : (c === 'name' ? 1 : -1); S.sortBy = c; save(); return render(); }
       var ls = t.closest('[data-lsort]'); if (ls){ var c2 = ls.getAttribute('data-lsort'); S.lsort = [c2, S.lsort[0] === c2 ? -S.lsort[1] : (c2 === 'date' || c2 === 'amt' || c2 === 'mins' ? -1 : 1)]; save(); return render(); }
       var pv = t.closest('[data-pr]'); if (pv){ S.eq[S.rows] = pv.getAttribute('data-pr'); S.eq[S.cols] = pv.getAttribute('data-pc'); S.mode = 'list'; save(); return render(); }
-      if (t.id === 'rh-clear'){ S.eq = {}; save(); return render(); }
+      var cu = t.closest('[data-curs]'); if (cu){ S.allCur = cu.getAttribute('data-curs') === '1'; save(); return render(); }
+      if (t.id === 'rh-clear'){ S.eq = {}; delete S.fix; save(); return render(); }
       if (t.id === 'rh-vaton'){ S.vat = true; save(); return render(); }
       if (t.id === 'rh-more'){ S.shown = 1e9; return render(); }
       if (t.id === 'rh-fs') return pop ? closePop() : openFilter(t);
       if (t.id === 'rh-views') return pop ? closePop() : openViews(t);
+      if (t.id === 'rh-exp') return pop ? closePop() : openExport(t);
       if (t.id === 'rh-xl') return excel();
       if (t.id === 'rh-pr') return printIt();
     });
@@ -27030,7 +27133,7 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
     var pg = document.getElementById('page-reports'); if (!pg) return;
     var nav = pg.querySelector('.sub-nav'); if (!nav){ nav = document.createElement('div'); nav.className = 'sub-nav'; pg.insertBefore(nav, pg.firstChild); }
     var t = [['reports', 'Reports'], ['accounts', 'Accounts'], ['tools', 'Checks & tools']]; if (isOwner()) t.push(['invso', 'Invoice / SO'], ['foc', 'FOC check']);
-    nav.innerHTML = t.map(function(x){ return '<button class="sub-pill' + (x[0] === active ? ' on' : '') + '" onclick="rptTab(\'' + x[0] + '\')">' + x[1] + '</button>'; }).join('');
+    nav.innerHTML = t.map(function(x){ var own = x[0] === 'invso' || x[0] === 'foc'; return '<button class="sub-pill' + (x[0] === active ? ' on' : '') + (own ? ' rh-own' : '') + '"' + (own ? ' title="Only you see this"' : '') + ' onclick="rptTab(\'' + x[0] + '\')">' + x[1] + '</button>'; }).join('');
   }
   var SHOWCLASSIC = false;
   function toolsTweak(){
@@ -27119,6 +27222,10 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
 #hr .cal th.d small{display:block;font-weight:400;opacity:.7}
 #hr .cal th.today{background:#C28A3A}
 #hr .cal td.today{box-shadow:inset 2px 0 #C28A3A,inset -2px 0 #C28A3A}
+#hr tr.dh td{background:var(--wh2);padding:6px 12px;font-size:12px;letter-spacing:.02em;position:sticky;left:0;text-align:left}
+#hr .rchip{display:inline-block;border-radius:6px;padding:3px 7px;font-weight:600;font-size:11px;line-height:1.25;white-space:nowrap;margin:1px 0}
+#hr table.rota td{height:auto}
+#hr tr.cov td{background:#FBF8F1}
 #hr .cal td.cell{cursor:pointer}
 #hr .cal td.cell:hover{outline:2px solid var(--oc);outline-offset:-2px}
 #hr .k-off{background:repeating-linear-gradient(135deg,#EFE9DC,#EFE9DC 3px,#F6F1E6 3px,#F6F1E6 6px);color:#A49B8A}
@@ -27203,8 +27310,8 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
   // ── state & data ─────────────────────────────────────────────────────────────
   var KEY = 'amara_hr_v1';
   var S = (function(){ var d = { view: 'calendar', month: '', week: '', year: new Date().getFullYear(), q: '', region: '', reqShow: 'open' }; try { return Object.assign(d, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch(e){ return d; } })();
-  function save(){ try { localStorage.setItem(KEY, JSON.stringify({ view: S.view, region: S.region, reqShow: S.reqShow })); } catch(e){} }
-  var D = { loaded: false, missing: false, people: [], staff: {}, years: {}, hol: [], leave: [], notes: {}, rota: {}, away: [] };
+  function save(){ try { localStorage.setItem(KEY, JSON.stringify({ view: S.view, region: S.region, reqShow: S.reqShow, dept: S.dept, uk: S.uk })); } catch(e){} }
+  var D = { loaded: false, missing: false, people: [], staff: {}, years: {}, hol: [], leave: [], notes: {}, rota: {}, away: [], lieu: [], has48: false, stypes: [], cover: {}, duties: [], has49: false };
   function iso(d){ return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
   function parse(s){ var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || ''); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; }
   function addD(s, n){ var d = parse(s); d.setDate(d.getDate() + n); return iso(d); }
@@ -27226,11 +27333,16 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
         d.from('hr_leave').select('*').gte('ends_on', y0).order('starts_on'),
         d.from('hr_leave_notes').select('*'),
         d.from('hr_rota').select('*').gte('day', addD(today(), -120)).lte('day', addD(today(), 240)),
-        d.from('staff_leave').select('id,user_id,starts_on,ends_on,cover_id,note').gte('ends_on', y0)
+        d.from('staff_leave').select('id,user_id,starts_on,ends_on,cover_id,note').gte('ends_on', y0),
+        d.from('hr_people').select('*').order('name'), d.from('hr_lieu').select('*').order('day'),
+        d.from('hr_shift_types').select('*').order('sort'), d.from('hr_cover').select('*').gte('day', addD(today(), -120)).lte('day', addD(today(), 240)), d.from('hr_duties').select('*').gte('week', addD(today(), -120))
       ]);
       if (r[1].error && /does not exist|relation|schema cache/i.test(r[1].error.message || '')){ D.missing = true; D.loaded = true; return; }
       D.missing = false;
-      D.people = (r[0].data || []).map(function(p){ return { id: p.id, name: p.display_name || 'Unnamed', role: p.role }; }).sort(function(a, b){ return a.name.localeCompare(b.name); });
+      D.has48 = !r[8].error;
+      D.people = (r[0].data || []).map(function(p){ return { id: p.id, name: p.display_name || 'Unnamed', role: p.role }; }).concat((r[8].data || []).filter(function(x){ return x.active !== false; }).map(function(x){ return { id: x.id, name: x.name, nologin: true }; })).sort(function(a, b){ return a.name.localeCompare(b.name); });
+      D.lieu = r[9].error ? [] : (r[9].data || []);
+      D.has49 = !r[10].error; D.stypes = D.has49 ? (r[10].data || []) : []; D.cover = {}; (r[11].error ? [] : (r[11].data || [])).forEach(function(c){ D.cover[c.day + '|' + c.role] = c; }); D.duties = r[12].error ? [] : (r[12].data || []);
       D.staff = {}; (r[1].data || []).forEach(function(s){ D.staff[s.user_id] = s; });
       D.years = {}; (r[2].data || []).forEach(function(y){ D.years[y.user_id + '|' + y.year] = y; });
       D.hol = r[3].data || []; D.leave = r[4].data || [];
@@ -27243,10 +27355,18 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
   }
   function badge(){ var n = admin() ? D.leave.filter(function(l){ return l.status === 'requested'; }).length : 0; var b = document.getElementById('tc-hr'); if (b){ b.textContent = n || ''; b.style.display = n ? '' : 'none'; } }
   function st(uid){ return Object.assign({ region: 'UAE', work_days: [1,2,3,4,5], annual_days: 22, carry_max: 5, start_date: null, in_people: true }, D.staff[uid] || {}); }
-  function people(){ return D.people.filter(function(p){ var s = st(p.id); return s.in_people !== false && (!S.region || s.region === S.region) && (!S.q || p.name.toLowerCase().indexOf(S.q.toLowerCase()) >= 0); }); }
+  var DEPTS = ['Doctors', 'Concierge', 'Nurses', 'Operations', 'Other'];
+  function deptOf(id){ var d = st(id).department; return DEPTS.indexOf(d) >= 0 ? d : 'No department yet'; }
+  function byDept(list){ var o = DEPTS.concat(['No department yet']); return list.slice().sort(function(a, b){ return o.indexOf(deptOf(a.id)) - o.indexOf(deptOf(b.id)) || a.name.localeCompare(b.name); }); }
+  function deptHead(P, i, cols){ var d = deptOf(P[i].id); if (i && deptOf(P[i - 1].id) === d) return ''; var n = P.filter(function(p){ return deptOf(p.id) === d; }).length; return '<tr class="dh"><td colspan="' + cols + '"><b>' + E(d) + '</b> <span class="muted">\u00b7 ' + n + '</span></td></tr>'; }
+  function people(){ return byDept(D.people.filter(function(p){ var s = st(p.id); return s.in_people !== false && (!S.region || s.region === S.region) && (!S.dept || deptOf(p.id) === S.dept) && (!S.q || p.name.toLowerCase().indexOf(S.q.toLowerCase()) >= 0); })); }
+  // days in lieu: credits (public holidays worked) minus "Public holiday" leave taken; not tied to one year
+  function lieuFig(uid){ var earned = D.lieu.filter(function(x){ return x.user_id === uid; }).reduce(function(s, x){ return s + (+x.days || 0); }, 0), taken = 0;
+    D.leave.forEach(function(l){ if (l.user_id === uid && l.status === 'approved' && l.kind === 'public_holiday') taken += daysOf(l); });
+    return { earned: earned, taken: taken, owed: earned - taken }; }
   function nameOf(id){ var p = D.people.find(function(x){ return x.id === id; }); return p ? p.name : 'Someone'; }
   function holidayOn(uid, day){ var reg = st(uid).region; return D.hol.find(function(h){ return h.day === day && (h.region === 'All' || h.region === reg); }); }
-  function worksOn(uid, day){ return (st(uid).work_days || []).indexOf(isoDow(day)) >= 0; }
+  function worksOn(uid, day){ var ro = D.rota[uid + '|' + day]; if (ro) return ro.shift !== 'off'; return (st(uid).work_days || []).indexOf(isoDow(day)) >= 0; }
   // working days a leave takes, optionally only inside [from, to]
   function daysOf(l, from, to){
     var a = l.starts_on, b = l.ends_on; if (from && a < from) a = from; if (to && b > to) b = to; if (a > b) return 0;
@@ -27281,15 +27401,16 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
     if (!D.loaded){ page.innerHTML = '<div id="hr"><div class="muted" style="padding:30px">Loading\u2026</div></div>'; return; }
     if (D.missing){ page.innerHTML = '<div id="hr"><div class="setup"><div class="hr-h" style="margin:0 0 8px">People</div><p>The People tables aren\u2019t in the database yet.</p><p class="muted">An admin needs to run <b>46_people_hr.sql</b> in Supabase \u2192 SQL Editor once. Then reopen this tab.</p></div></div>'; return; }
     var nReq = D.leave.filter(function(l){ return l.status === 'requested' && (admin() || l.user_id === me()); }).length;
-    var V = [['calendar','Calendar'],['balances','Leave balances'],['requests','Requests'],['rota','Rota'],['holidays','Public holidays']]; if (admin()) V.push(['setup','People setup']);
+    var V = [['today','Today'],['calendar','Calendar'],['balances','Leave balances'],['requests','Requests'],['rota','Rota'],['holidays','Public holidays']]; if (admin()) V.push(['setup','People setup']);
     var h = '<div id="hr"><div class="hr-top"><span class="hr-h">People</span><div class="hr-seg">' + V.map(function(v){ return '<button data-view="' + v[0] + '" class="' + (S.view === v[0] ? 'on' : '') + '">' + v[1] + (v[0] === 'requests' && nReq ? '<span class="n">' + nReq + '</span>' : '') + '</button>'; }).join('') + '</div><span class="hr-sp"></span>';
     if (S.view === 'calendar'){ var m = S.month || today().slice(0, 7); h += '<div class="hr-nav"><button data-mv="-1">\u25c0</button><span>' + MON[+m.slice(5, 7) - 1] + ' ' + m.slice(0, 4) + '</span><button data-mv="1">\u25b6</button><button data-mv="0">Today</button></div>'; }
     if (S.view === 'rota'){ var wk = weekStart(); h += '<div class="hr-nav"><button data-wv="-7">\u25c0</button><span>Week of ' + dShort(wk) + '</span><button data-wv="7">\u25b6</button><button data-wv="0">This week</button></div>'; }
     if (S.view === 'balances' || S.view === 'holidays'){ h += '<div class="hr-nav"><button data-yv="-1">\u25c0</button><span>' + S.year + '</span><button data-yv="1">\u25b6</button></div>'; }
+    h += '<select class="hr-s" data-set="dept"><option value="">All departments</option>' + DEPTS.map(function(d){ return '<option' + (S.dept === d ? ' selected' : '') + '>' + d + '</option>'; }).join('') + '</select>';
     h += '<select class="hr-s" data-set="region"><option value="">All regions</option>' + ['UAE','UK','Global'].map(function(r){ return '<option' + (S.region === r ? ' selected' : '') + '>' + r + '</option>'; }).join('') + '</select>';
     h += '<input class="hr-q" id="hr-q" type="search" placeholder="Find a person" value="' + E(S.q) + '">';
     h += '<button class="hr-b" id="hr-xl">\u2193 Excel</button><button class="hr-b dk" id="hr-add">+ ' + (admin() ? 'Add leave' : 'Request leave') + '</button></div>';
-    h += ({ calendar: vCal, balances: vBal, requests: vReq, rota: vRota, holidays: vHol, setup: vSetup }[S.view] || vCal)();
+    h += ({ today: vToday, calendar: vCal, balances: vBal, requests: vReq, rota: vRota, holidays: vHol, setup: vSetup }[S.view] || vCal)();
     h += '</div>';
     var y = window.scrollY; page.innerHTML = h; window.scrollTo(0, y);
     var td = page.querySelector('.cal td.today'), sc = page.querySelector('.hr-scroll.cal-s'); if (td && sc && !sc._scrolled){ sc.scrollLeft = Math.max(0, td.offsetLeft - 260); }
@@ -27301,7 +27422,8 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
     if (!works) return { cls: 'k-off', t: '', tip: 'Not a working day' };
     if (l) return { cls: 'k-' + kindFor(l) + (l.status === 'requested' ? ' k-req' : ''), t: (l.kind === 'sick' && !canSeePrivate(l) ? 'Off' : KCODE[l.kind]) + (l.half ? '\u00bd' : '') + (l.status === 'requested' ? '?' : ''), tip: labelFor(l) + (l.status === 'requested' ? ' (requested)' : '') + (l.half ? ' \u00b7 ' + l.half.toUpperCase() : ''), leave: l.id };
     if (aw) return { cls: 'k-away', t: 'A', tip: 'Away' + (aw.note ? ' \u00b7 ' + aw.note : '') };
-    if (ro && ro.shift !== 'duty') return { cls: ro.shift === 'off' ? 'k-roff' : 'k-' + ro.shift, t: SHIFT[ro.shift][1], tip: SHIFT[ro.shift][0] + (ro.note ? ' \u00b7 ' + ro.note : '') };
+    if (ro && ro.shift === 'type'){ var ty = stype(ro.shift_type) || { label: 'Shift' }; return { cls: 'k-' + (ty.kind === 'oncall' ? 'oncall' : 'duty'), t: ty.starts ? ty.starts.slice(0, 2) : (ty.label || 'S').slice(0, 2), tip: ty.label + (ro.note ? ' \u00b7 ' + ro.note : '') }; }
+    if (ro && ro.shift !== 'duty' && SHIFT[ro.shift]) return { cls: ro.shift === 'off' ? 'k-roff' : 'k-' + ro.shift, t: SHIFT[ro.shift][1], tip: SHIFT[ro.shift][0] + (ro.note ? ' \u00b7 ' + ro.note : '') };
     return { cls: '', t: '', tip: '' };
   }
   function vCal(){
@@ -27310,8 +27432,8 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
     var P = people();
     var h = '<div class="hr-card"><div class="hr-ch"><h3>Who\u2019s in \u00b7 ' + MON[mo - 1] + ' ' + y + '</h3><span class="hr-sp"></span><span class="muted" style="font-size:11px">' + (admin() ? 'Click a day to add leave or open it' : 'Click a coloured day to see it') + '</span></div><div class="hr-scroll cal-s"><table class="cal"><thead><tr><th class="nm">Team</th>' +
       days.map(function(d){ var dw = isoDow(d); return '<th class="d' + (d === td ? ' today' : '') + '">' + parse(d).getDate() + '<small>' + WD[dw - 1].slice(0, 2) + '</small></th>'; }).join('') + '<th class="num" style="min-width:64px">Left ' + y + '</th></tr></thead><tbody>';
-    P.forEach(function(p){
-      var f = yearFig(p.id, y);
+    P.forEach(function(p, i){
+      var f = yearFig(p.id, y); h += deptHead(P, i, days.length + 2);
       h += '<tr><td class="nm">' + E(p.name) + ' <span class="muted" style="font-size:10px">' + E(st(p.id).region) + '</span></td>' + days.map(function(d){ var c = cellFor(p.id, d); return '<td class="cell ' + c.cls + (d === td ? ' today' : '') + '" title="' + E(c.tip) + '" data-cell="' + p.id + '|' + d + '"' + (c.leave ? ' data-leave="' + c.leave + '"' : '') + '>' + E(c.t) + '</td>'; }).join('') + '<td class="num"><b>' + fmtN(f.left) + '</b></td></tr>';
     });
     h += '</tbody></table></div>' + (P.length ? '' : '<div class="note">No one to show. Admins: add people in People setup.</div>') + legend() + '</div>';
@@ -27323,11 +27445,11 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
   function pill(s){ return '<span class="pill ' + ({ requested: 'p-req', approved: 'p-ok', declined: 'p-no', cancelled: 'p-x' }[s] || 'p-x') + '">' + ({ requested: 'Waiting', approved: 'Approved', declined: 'Declined', cancelled: 'Cancelled' }[s] || s) + '</span>'; }
   function vBal(){
     var y = S.year, P = people(), A = admin();
-    var h = '<div class="hr-card"><div class="hr-ch"><h3>Annual leave \u00b7 ' + y + '</h3><span class="hr-sp"></span>' + (A ? '<button class="hr-b" id="hr-carry">Carry over from ' + (y - 1) + '</button>' : '') + '</div><div class="hr-scroll"><table><thead><tr><th>Person</th><th>Region</th><th>Working week</th><th class="num">Days for ' + y + '</th><th class="num">Carried in</th><th class="num">Adjust</th><th class="num">Total</th><th class="num">Taken</th><th class="num">Booked</th><th class="num">Requested</th><th class="num">Left</th><th></th><th class="num">Sick</th><th class="num">Unpaid</th></tr></thead><tbody>';
-    P.forEach(function(p){
+    var h = '<div class="hr-card"><div class="hr-ch"><h3>Annual leave \u00b7 ' + y + '</h3><span class="hr-sp"></span>' + (A ? '<button class="hr-b" id="hr-carry">Carry over from ' + (y - 1) + '</button>' : '') + '</div><div class="hr-scroll"><table><thead><tr><th>Person</th><th>Region</th><th>Working week</th><th class="num">Days for ' + y + '</th><th class="num">Carried in</th><th class="num">Adjust</th><th class="num">Total</th><th class="num">Taken</th><th class="num">Booked</th><th class="num">Requested</th><th class="num">Left</th><th></th><th class="num">Sick</th><th class="num">Unpaid</th><th class="num" title="Public holidays worked (or time in lieu) minus days taken as Public holiday">In lieu owed</th></tr></thead><tbody>';
+    P.forEach(function(p, i){ h += deptHead(P, i, 15);
       var s = st(p.id), f = yearFig(p.id, y), used = f.total ? Math.min(100, Math.round((f.taken + f.booked) / f.total * 100)) : 0;
       var inp = function(k, v){ return A ? '<input class="ed" data-yr="' + p.id + '|' + k + '" value="' + fmtN(v) + '">' : fmtN(v); };
-      h += '<tr><td><b>' + E(p.name) + '</b></td><td>' + E(s.region) + '</td><td class="muted">' + wdText(s.work_days) + '</td><td class="num">' + inp('days', f.ent) + '</td><td class="num">' + inp('carried', f.carried) + '</td><td class="num">' + inp('adjust', f.adjust) + '</td><td class="num">' + fmtN(f.total) + '</td><td class="num">' + fmtN(f.taken) + '</td><td class="num">' + fmtN(f.booked) + '</td><td class="num">' + (f.req ? '<span style="color:#B8661C">' + fmtN(f.req) + '</span>' : '\u2014') + '</td><td class="num"><span class="big"' + (f.left < 0 ? ' style="color:#963030"' : '') + '>' + fmtN(f.left) + '</span></td><td><span class="bar"><i style="width:' + used + '%"></i></span></td><td class="num">' + (f.sick ? fmtN(f.sick) : '\u2014') + '</td><td class="num">' + (f.unpaid ? fmtN(f.unpaid) : '\u2014') + '</td></tr>';
+      h += '<tr><td><b>' + E(p.name) + '</b></td><td>' + E(s.region) + '</td><td class="muted">' + wdText(s.work_days) + '</td><td class="num">' + inp('days', f.ent) + '</td><td class="num">' + inp('carried', f.carried) + '</td><td class="num">' + inp('adjust', f.adjust) + '</td><td class="num">' + fmtN(f.total) + '</td><td class="num">' + fmtN(f.taken) + '</td><td class="num">' + fmtN(f.booked) + '</td><td class="num">' + (f.req ? '<span style="color:#B8661C">' + fmtN(f.req) + '</span>' : '\u2014') + '</td><td class="num"><span class="big"' + (f.left < 0 ? ' style="color:#963030"' : '') + '>' + fmtN(f.left) + '</span></td><td><span class="bar"><i style="width:' + used + '%"></i></span></td><td class="num">' + (f.sick ? fmtN(f.sick) : '\u2014') + '</td><td class="num">' + (f.unpaid ? fmtN(f.unpaid) : '\u2014') + '</td><td class="num" style="white-space:nowrap">' + (function(){ var L = lieuFig(p.id); return (L.earned || L.taken ? '<b' + (L.owed < 0 ? ' style="color:#963030"' : '') + '>' + fmtN(L.owed) + '</b> <span class="muted" style="font-size:10px">' + fmtN(L.earned) + ' earned \u00b7 ' + fmtN(L.taken) + ' taken</span>' : '<span class="muted">\u2014</span>') + (A && D.has48 ? ' <button class="hr-b" style="padding:2px 8px;font-size:11px" data-lieu="' + p.id + '">+ / list</button>' : ''); })() + '</td></tr>';
     });
     h += '</tbody></table></div><div class="note">Left = total \u2212 taken \u2212 booked. Only working days count: weekends (each person\u2019s working week) and public holidays inside a leave are not taken from the balance. Half days count as \u00bd.' + (A ? ' Type in the boxes to change the days for this year, days carried in, or a +/\u2212 adjustment.' : '') + '</div></div>';
     return h;
@@ -27351,19 +27473,142 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
     return h + '</tbody></table></div>';
   }
   function weekStart(){ var w = S.week || today(); var d = parse(w); var dw = d.getDay() === 0 ? 7 : d.getDay(); d.setDate(d.getDate() - dw + 1); return iso(d); }
+  // ── Rota (shift list, cover, duties) ───────────────────────────────────────
+  var CHIPC = { early: '#E6EEF5;color:#24527A', mid: '#F4EBD6;color:#7A5418', late: '#E3D6EF;color:#4B3577', oncall: '#F2C6C6;color:#7A2A2A', status: '#E1F5EE;color:#085041', half: '#FBEEDD;color:#B8661C', flex: '#F4EBD6;color:#7A5418' };
+  function chip(t, c, extra){ return '<span class="rchip" style="background:' + (CHIPC[c] || CHIPC.mid) + '"' + (extra || '') + '>' + t + '</span>'; }
+  function stype(id){ return D.stypes.find(function(x){ return x.id === id; }); }
+  function ukTime(day, hhmm){ if (!hhmm) return ''; try { var m = /^(\d{1,2}):(\d{2})$/.exec(hhmm); var d = new Date(day + 'T00:00:00+04:00'); d.setUTCMinutes(d.getUTCMinutes() + (+m[1]) * 60 + (+m[2])); return d.toLocaleTimeString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' }); } catch(e){ return ''; } }
+  function rotaCell(uid, day){
+    var l = leaveOn(uid, day), ph = holidayOn(uid, day), ro = D.rota[uid + '|' + day], works = worksOn(uid, day);
+    var chg = ro && ro.was && ro.changed_at && (Date.now() - Date.parse(ro.changed_at) < 7 * 864e5) ? ' title="Changed from ' + E(ro.was) + '" style="outline:2px solid #C28A3A"' : '';
+    if (ph && works) return chip(E(ph.name), 'half');
+    if (l && l.status === 'approved') return chip(E(labelFor(l)) + (l.half ? ' \u00b7 ' + l.half.toUpperCase() : ''), 'status').replace('#E1F5EE;color:#085041', '#ddd;color:#555');
+    if (ro && ro.shift === 'type'){ var t = stype(ro.shift_type) || { label: 'Shift', color: 'mid' };
+      var lab = E(t.label) + (S.uk && t.starts ? '<small style="display:block;font-weight:400;opacity:.75">UK ' + ukTime(day, t.starts) + '\u2013' + ukTime(t.ends < t.starts ? addD(day, 1) : day, t.ends) + '</small>' : '');
+      return chip(lab, t.color, chg) + (ro.note ? '<div class="muted" style="font-size:10px">' + E(ro.note) + '</div>' : ''); }
+    if (ro && ro.shift === 'off') return '<span class="rchip" style="background:#DCEBD6;color:#3E6B50"' + chg + '>Off</span>' + (ro.note ? '<div class="muted" style="font-size:10px">' + E(ro.note) + '</div>' : '');
+    if (ro) return chip(E(SHIFT[ro.shift] ? SHIFT[ro.shift][0] : ro.shift), 'mid', chg) + (ro.note ? '<div class="muted" style="font-size:10px">' + E(ro.note) + '</div>' : '');
+    if (!works) return '<span class="rchip" style="background:#EFE9DC;color:#8A8275">Off</span>';
+    return '<span class="muted" style="font-size:11px">\u2014</span>';
+  }
+  function coverOf(day, role){ var c = D.cover[day + '|' + role]; return c ? c.people || [] : []; }
+  function namesOf(ids){ return (ids || []).map(function(id){ return nameOf(id); }).join(', '); }
+  function doctors(){ return byDept(D.people.filter(function(p){ return st(p.id).in_people !== false && deptOf(p.id) === 'Doctors'; })); }
+  function shiftOn(uid, day){ var ro = D.rota[uid + '|' + day]; return ro && ro.shift === 'type' ? stype(ro.shift_type) : null; }
+  function offOn(uid, day){ var l = leaveOn(uid, day); return (l && l.status === 'approved') || holidayOn(uid, day) || !worksOn(uid, day); }
+  function weekWarnings(days){
+    var W = [], conc = D.people.filter(function(p){ return st(p.id).in_people !== false && deptOf(p.id) === 'Concierge'; });
+    var anyMid = days.some(function(d){ return coverOf(d, 'midnight').length; }) || Object.keys(D.cover).some(function(k){ return /\|midnight$/.test(k); });
+    days.forEach(function(d){
+      var lab = WD[isoDow(d) - 1] + ' ' + dShort(d), mid = coverOf(d, 'midnight');
+      if (conc.length && !mid.length && anyMid) W.push(lab + ': no midnight on call');
+      mid.forEach(function(u){ if (offOn(u, d)) W.push(lab + ': ' + nameOf(u) + ' is on midnight call but off / on leave'); });
+      Object.keys(D.cover).forEach(function(k){ var c = D.cover[k]; if (c.day !== d || c.role.indexOf('support:') !== 0) return; (c.people || []).forEach(function(u){ if (offOn(u, d)) W.push(lab + ': ' + nameOf(u) + ' supports ' + nameOf(c.role.slice(8)) + ' but is off / on leave'); }); });
+      var shifts = conc.map(function(p){ return offOn(p.id, d) ? null : shiftOn(p.id, d); }).filter(Boolean);
+      var anyRota = conc.some(function(p){ return D.rota[p.id + '|' + d]; });
+      if (anyRota && isoDow(d) <= 5 && !shifts.some(function(t){ return t.ends && t.starts && t.ends < t.starts; })) W.push(lab + ': nobody on a late shift past midnight');
+      var away = conc.filter(function(p){ var l = leaveOn(p.id, d); return l && l.status === 'approved' && worksOn(p.id, d); });
+      if (away.length >= 2) W.push(lab + ': ' + away.length + ' of the concierge team on leave (' + away.map(function(p){ return p.name; }).join(', ') + ')');
+    });
+    return W;
+  }
+  var DEF_DUTIES = ['WA monitor', 'Email', 'Back-up WA monitor', 'Back-up email', 'Cal management (next day)', 'Linkus call', 'Letter chasing'];
   function vRota(){
     var w0 = weekStart(), days = [0,1,2,3,4,5,6].map(function(i){ return addD(w0, i); }), td = today(), A = admin(), P = people();
-    var h = '<div class="hr-card"><div class="hr-ch"><h3>Rota \u00b7 week of ' + dShow(w0) + '</h3><span class="hr-sp"></span>' + (A ? '<button class="hr-b" id="hr-copywk">Copy last week</button>' : '') + '<span class="muted" style="font-size:11px">' + (A ? 'Click a day to set the shift' : '') + '</span></div><div class="hr-scroll"><table class="cal"><thead><tr><th class="nm">Team</th>' +
-      days.map(function(d){ return '<th class="d' + (d === td ? ' today' : '') + '" style="min-width:96px">' + WD[isoDow(d) - 1] + '<small>' + dShort(d) + '</small></th>'; }).join('') + '</tr></thead><tbody>';
-    P.forEach(function(p){
-      h += '<tr><td class="nm">' + E(p.name) + '</td>' + days.map(function(d){
-        var l = leaveOn(p.id, d), ph = holidayOn(p.id, d), works = worksOn(p.id, d), ro = D.rota[p.id + '|' + d], cls = '', t = '';
-        if (ph){ cls = 'k-ph'; t = ph.name; } else if (l && l.status === 'approved'){ cls = 'k-' + kindFor(l); t = labelFor(l); }
-        else if (ro){ cls = ro.shift === 'off' ? 'k-roff' : 'k-' + ro.shift; t = SHIFT[ro.shift][0]; }
-        else if (!works){ cls = 'k-off'; t = 'Off'; } else { t = '<span class="muted" style="font-weight:400">Working</span>'; }
-        return '<td class="' + (A ? 'cell ' : '') + cls + (d === td ? ' today' : '') + '" style="font-size:11px;padding:0 6px"' + (A ? ' data-rota="' + p.id + '|' + d + '"' : '') + (ro && ro.note ? ' title="' + E(ro.note) + '"' : '') + '>' + (t.indexOf('<') === 0 ? t : E(t)) + '</td>'; }).join('') + '</tr>';
+    var h = '<div class="hr-card"><div class="hr-ch"><h3>Rota \u00b7 week of ' + dShow(w0) + '</h3><span class="hr-sp"></span>' +
+      '<label class="muted" style="font-size:12px;display:inline-flex;gap:5px;align-items:center"><input type="checkbox" id="hr-uk"' + (S.uk ? ' checked' : '') + '> Show UK time</label>' +
+      (A ? '<button class="hr-b" id="hr-copywk">Copy last week</button>' + (D.has49 ? '<button class="hr-b" id="hr-rotwk" title="Each person gets last week\u2019s shifts of the person above them in their department">Rotate last week</button><button class="hr-b" id="hr-stypes">Shift list\u2026</button>' : '') : '') + '</div>';
+    if (!D.has49) h += '<div class="note">An admin needs to run <b>49_people_rota.sql</b> for the shift list, on call, doctor support and duties.</div>';
+    h += '<div class="hr-scroll"><table class="cal rota"><thead><tr><th class="nm">Team</th>' + days.map(function(d){ return '<th class="d' + (d === td ? ' today' : '') + '" style="min-width:118px">' + WD[isoDow(d) - 1] + '<small>' + dShort(d) + '</small></th>'; }).join('') + '</tr></thead><tbody>';
+    P.forEach(function(p, i){ h += deptHead(P, i, 8);
+      h += '<tr><td class="nm">' + E(p.name) + '</td>' + days.map(function(d){ return '<td class="' + (A ? 'cell ' : '') + (d === td ? 'today' : '') + '" style="padding:4px 6px;text-align:left"' + (A ? ' data-rota="' + p.id + '|' + d + '"' : '') + '>' + rotaCell(p.id, d) + '</td>'; }).join('') + '</tr>';
     });
-    return h + '</tbody></table></div><div class="leg">' + Object.keys(SHIFT).map(function(k){ return '<span><i class="' + (k === 'off' ? 'k-roff' : 'k-' + k) + '"></i>' + SHIFT[k][0] + '</span>'; }).join('') + '<span><i class="k-off"></i>Not a working day</span><span><i class="k-ph"></i>Public holiday</span><span><i class="k-annual"></i>On leave</span></div></div>';
+    if (D.has49){
+      var coverRow = function(role, label, hint){ return '<tr class="cov"><td class="nm"><b>' + label + '</b>' + (hint ? '<div class="muted" style="font-size:10px">' + hint + '</div>' : '') + '</td>' + days.map(function(d){ var ids = coverOf(d, role); return '<td class="' + (A ? 'cell ' : '') + (d === td ? 'today' : '') + '" style="padding:4px 6px;text-align:left;font-size:11px"' + (A ? ' data-cover="' + role + '|' + d + '"' : '') + '>' + (ids.length ? ids.map(function(u){ return '<span class="rchip" style="background:#021620;color:#fff">' + E(nameOf(u)) + '</span>'; }).join(' ') : '<span class="muted">\u2014</span>') + '</td>'; }).join('') + '</tr>'; };
+      h += '<tr class="dh"><td colspan="8"><b>Cover</b></td></tr>' + coverRow('midnight', '\ud83c\udf19 Midnight on call');
+      doctors().forEach(function(dc){ h += coverRow('support:' + dc.id, 'Supports ' + E(dc.name), ''); });
+      h += coverRow('clinical', 'Clinical on call', 'Doctor + nurse, e.g. weekends');
+    }
+    h += '</tbody></table></div>';
+    if (D.has49){
+      var W = weekWarnings(days);
+      if (W.length) h += '<div class="note" style="color:#963030;background:#FCEAEA">\u26a0 ' + W.map(E).join('<br>\u26a0 ') + '</div>';
+      var duties = D.duties.filter(function(x){ return x.week === w0; }).sort(function(a, b){ return (a.sort || 0) - (b.sort || 0); });
+      h += '<div class="note"><b>Duties this week:</b> ' + (duties.length ? duties.map(function(x){ return E(x.duty) + ' <b>' + E(namesOf(x.people) || '\u2014') + '</b>'; }).join(' \u00b7 ') : 'not set') + (A ? ' <button class="hr-b" id="hr-duties" style="padding:2px 9px;font-size:11px;margin-left:6px">Edit duties</button>' : '') + '</div>';
+    }
+    h += '<div class="leg"><span><i style="background:#E6EEF5"></i>Early</span><span><i style="background:#F4EBD6"></i>Day</span><span><i style="background:#E3D6EF"></i>Late (past midnight)</span><span><i style="background:#F2C6C6"></i>On call</span><span><i style="background:#ddd"></i>Leave</span><span><i style="background:#FBEEDD"></i>Public holiday</span><span><i style="background:#DCEBD6"></i>Off</span><span><i style="outline:2px solid #C28A3A;background:#fff"></i>Changed in the last 7 days</span></div></div>';
+    return h;
+  }
+  function vToday(){
+    var d = today(), now = new Date(), hm = now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Dubai', hour: '2-digit', minute: '2-digit' }), y = addD(d, -1);
+    var all = D.people.filter(function(p){ return st(p.id).in_people !== false; });
+    var on = [], next = [];
+    var inShift = function(t, day, ref){ if (!t || !t.starts) return false; var s = t.starts, e = t.ends; if (day === d){ return e > s ? (ref >= s && ref < e) : ref >= s; } return e < s && ref < e; };
+    all.forEach(function(p){ if (offOn(p.id, d) && !shiftOn(p.id, y)) return; var t = shiftOn(p.id, d), ty = shiftOn(p.id, y);
+      if (t && !offOn(p.id, d) && inShift(t, d, hm)) on.push([p, t]); else if (ty && inShift(ty, y, hm)) on.push([p, ty]); else if (t && !offOn(p.id, d) && t.starts > hm) next.push([p, t]); });
+    next.sort(function(a, b){ return a[1].starts.localeCompare(b[1].starts); });
+    var mid = coverOf(d, 'midnight'), away = all.filter(function(p){ var l = leaveOn(p.id, d); return l && l.status === 'approved'; });
+    var docs = doctors().map(function(dc){ var l = leaveOn(dc.id, d), ro = D.rota[dc.id + '|' + d], t = ro && ro.shift === 'type' ? stype(ro.shift_type) : null; return { p: dc, st: l && l.status === 'approved' ? labelFor(l) : t ? t.label : ro && ro.shift === 'off' ? 'Off' : !worksOn(dc.id, d) ? 'Off' : 'Working day', sup: coverOf(d, 'support:' + dc.id) }; });
+    var w0 = (function(){ var x = parse(d); var dw = x.getDay() || 7; x.setDate(x.getDate() - dw + 1); return iso(x); })(), duties = D.duties.filter(function(x){ return x.week === w0; });
+    var card = function(t, body){ return '<div class="hr-card" style="margin:0"><div class="hr-ch"><h3>' + t + '</h3></div><div style="padding:10px 16px;font-size:13px;line-height:1.9">' + body + '</div></div>'; };
+    var h = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin:0 0 14px">';
+    h += card('On now \u00b7 ' + hm, (on.length ? on.map(function(x){ return chip(E(x[0].name), x[1].color) + ' until ' + E(x[1].ends); }).join('<br>') : '<span class="muted">Nobody on a shift right now.</span>') + (next.length ? '<div class="muted">Next: ' + next.slice(0, 3).map(function(x){ return E(x[0].name) + ' at ' + E(x[1].starts); }).join(', ') + '</div>' : ''));
+    h += card('Tonight', '\ud83c\udf19 Midnight on call: <b>' + (mid.length ? E(namesOf(mid)) : '<span style="color:#963030">not set</span>') + '</b>' + (coverOf(d, 'clinical').length ? '<br>Clinical on call: <b>' + E(namesOf(coverOf(d, 'clinical'))) + '</b>' : ''));
+    h += card('Doctors today', docs.length ? docs.map(function(x){ return '<b>' + E(x.p.name) + '</b> \u00b7 ' + E(x.st) + (x.sup.length ? ' <span class="muted">\u00b7 support ' + E(namesOf(x.sup)) + '</span>' : ''); }).join('<br>') : '<span class="muted">No doctors set up in People.</span>');
+    h += card('Away today', (away.length ? away.map(function(p){ var l = leaveOn(p.id, d); return E(p.name) + ' <span class="muted">\u00b7 ' + E(labelFor(l)) + ' to ' + E(dShort(l.ends_on)) + '</span>'; }).join('<br>') : '<span class="muted">Everyone is in.</span>') + (duties.length ? '<div style="margin-top:8px"><b>Duties this week</b><br>' + duties.map(function(x){ return E(x.duty) + ': ' + E(namesOf(x.people) || '\u2014'); }).join('<br>') + '</div>' : ''));
+    h += '</div>';
+    if (D.has49){ var W = weekWarnings([d, addD(d, 1)]); if (W.length) h += '<div class="hr-card"><div class="note" style="color:#963030">\u26a0 ' + W.map(E).join('<br>\u26a0 ') + '</div></div>'; }
+    return h;
+  }
+  function peoplePick(anchor, title, ids, list, multi, onSave){
+    closeOv(); ov = document.createElement('div'); ov.className = 'hr-ov';
+    ov.innerHTML = '<div class="hr-box"><div class="hd"><small>' + E(title) + '</small><h3>Who?</h3></div><div class="bd">' + list.map(function(p, i){ return (i && deptOf(list[i - 1].id) === deptOf(p.id) ? '' : '<div style="margin:8px 0 2px;font-size:11px;font-weight:700;color:var(--m2)">' + E(deptOf(p.id)) + '</div>') + '<label style="display:flex;gap:8px;align-items:center;padding:3px 0"><input type="' + (multi ? 'checkbox' : 'radio') + '" name="pp" value="' + p.id + '"' + (ids.indexOf(p.id) >= 0 ? ' checked' : '') + '> ' + E(p.name) + '</label>'; }).join('') + '</div><div class="ft"><button class="hr-b" id="pp-clear" style="margin-right:auto">Clear</button><button class="hr-b" id="pp-x">Cancel</button><button class="hr-b dk" id="pp-ok">Save</button></div></div>';
+    document.body.appendChild(ov); ov.addEventListener('mousedown', function(e){ if (e.target === ov) closeOv(); });
+    ov.querySelector('#pp-x').onclick = closeOv; ov.querySelector('#pp-clear').onclick = function(){ closeOv(); onSave([]); };
+    ov.querySelector('#pp-ok').onclick = function(){ var v = Array.prototype.map.call(ov.querySelectorAll('input[name=pp]:checked'), function(x){ return x.value; }); closeOv(); onSave(v); };
+  }
+  async function saveCover(role, day, ids){
+    var r = ids.length ? await db().from('hr_cover').upsert({ day: day, role: role, people: ids, updated_at: new Date().toISOString(), updated_by: me() }, { onConflict: 'day,role' }) : await db().from('hr_cover').delete().eq('day', day).eq('role', role);
+    if (r.error) return toastIt('Couldn\u2019t save: ' + r.error.message, 'er'); await load(); draw();
+  }
+  function dutiesForm(){
+    var w0 = weekStart(), cur = D.duties.filter(function(x){ return x.week === w0; }), prevW = addD(w0, -7), prev = D.duties.filter(function(x){ return x.week === prevW; });
+    var names = (cur.length ? cur : prev).map(function(x){ return x.duty; }); if (!names.length) names = DEF_DUTIES.slice();
+    var list = byDept(D.people.filter(function(p){ return st(p.id).in_people !== false; }));
+    closeOv(); ov = document.createElement('div'); ov.className = 'hr-ov';
+    var row = function(n, ids){ return '<div class="dutyrow" style="display:flex;gap:6px;align-items:center;margin:5px 0"><input class="dn" value="' + E(n) + '" style="flex:1"><select class="dp" multiple size="1" style="flex:1;min-height:30px">' + list.map(function(p){ return '<option value="' + p.id + '"' + (ids.indexOf(p.id) >= 0 ? ' selected' : '') + '>' + E(p.name) + '</option>'; }).join('') + '</select><a style="cursor:pointer;color:#963030" class="drm">\u00d7</a></div>'; };
+    var ids0 = function(n){ var x = cur.find(function(c){ return c.duty === n; }); return x ? x.people || [] : []; };
+    ov.innerHTML = '<div class="hr-box" style="width:560px"><div class="hd"><small>Week of ' + dShow(w0) + '</small><h3>Duties</h3></div><div class="bd"><p class="muted" style="font-size:12px;margin:0 0 6px">Hold Ctrl / \u2318 to pick more than one person. ' + (!cur.length && prev.length ? 'Last week\u2019s duties are filled in: change the people and save.' : '') + '</p><div id="drows">' + names.map(function(n){ return row(n, cur.length ? ids0(n) : ((prev.find(function(x){ return x.duty === n; }) || {}).people || [])); }).join('') + '</div><button class="hr-b" id="dadd" style="margin-top:6px">+ Duty</button></div><div class="ft"><button class="hr-b" id="dx">Cancel</button><button class="hr-b dk" id="dok">Save</button></div></div>';
+    document.body.appendChild(ov); ov.addEventListener('mousedown', function(e){ if (e.target === ov) closeOv(); }); ov.querySelector('#dx').onclick = closeOv;
+    ov.querySelector('#dadd').onclick = function(){ ov.querySelector('#drows').insertAdjacentHTML('beforeend', row('', [])); };
+    ov.addEventListener('click', function(e){ if (e.target.classList.contains('drm')) e.target.closest('.dutyrow').remove(); });
+    ov.querySelector('#dok').onclick = async function(){
+      var rows = Array.prototype.map.call(ov.querySelectorAll('.dutyrow'), function(r, i){ return { week: w0, duty: r.querySelector('.dn').value.trim(), people: Array.prototype.map.call(r.querySelector('.dp').selectedOptions, function(o){ return o.value; }), sort: i, updated_at: new Date().toISOString() }; }).filter(function(x){ return x.duty; });
+      var r1 = await db().from('hr_duties').delete().eq('week', w0); if (r1.error) return toastIt(r1.error.message, 'er');
+      if (rows.length){ var r2 = await db().from('hr_duties').insert(rows); if (r2.error) return toastIt(r2.error.message, 'er'); }
+      closeOv(); toastIt('Duties saved'); await load(); draw();
+    };
+  }
+  function shiftsForm(){
+    closeOv(); ov = document.createElement('div'); ov.className = 'hr-ov';
+    var L = D.stypes.slice().sort(function(a, b){ return (a.sort || 0) - (b.sort || 0); });
+    ov.innerHTML = '<div class="hr-box" style="width:620px"><div class="hd"><small>Rota</small><h3>Shift list</h3></div><div class="bd"><p class="muted" style="font-size:12px;margin:0 0 6px">Times are Dubai time. A shift ending before it starts runs past midnight. Statuses (no times) are for doctors, e.g. In, Flexible, Half day.</p>' +
+      '<table style="width:100%;font-size:12px"><tr><th style="text-align:left">Name</th><th>Starts</th><th>Ends</th><th>Type</th><th>Colour</th><th>Use</th></tr>' + L.map(function(t){ return '<tr data-st="' + t.id + '"><td><input class="sl" value="' + E(t.label) + '"></td><td><input class="ss" value="' + E(t.starts || '') + '" style="width:58px"></td><td><input class="se" value="' + E(t.ends || '') + '" style="width:58px"></td><td><select class="sk">' + [['shift','Shift'],['oncall','On call'],['status','Status']].map(function(k){ return '<option value="' + k[0] + '"' + (t.kind === k[0] ? ' selected' : '') + '>' + k[1] + '</option>'; }).join('') + '</select></td><td><select class="sc">' + Object.keys(CHIPC).map(function(c){ return '<option' + (t.color === c ? ' selected' : '') + '>' + c + '</option>'; }).join('') + '</select></td><td style="text-align:center"><input type="checkbox" class="sa"' + (t.active !== false ? ' checked' : '') + '></td></tr>'; }).join('') +
+      '<tr data-st=""><td><input class="sl" placeholder="New shift, e.g. Ramadan 10:00\u201316:00"></td><td><input class="ss" placeholder="10:00" style="width:58px"></td><td><input class="se" placeholder="16:00" style="width:58px"></td><td><select class="sk"><option value="shift">Shift</option><option value="oncall">On call</option><option value="status">Status</option></select></td><td><select class="sc">' + Object.keys(CHIPC).map(function(c){ return '<option>' + c + '</option>'; }).join('') + '</select></td><td style="text-align:center"><input type="checkbox" class="sa" checked></td></tr></table></div><div class="ft"><button class="hr-b" id="sx">Cancel</button><button class="hr-b dk" id="sok">Save</button></div></div>';
+    document.body.appendChild(ov); ov.addEventListener('mousedown', function(e){ if (e.target === ov) closeOv(); }); ov.querySelector('#sx').onclick = closeOv;
+    ov.querySelector('#sok').onclick = async function(){
+      var bad = false;
+      for (var tr of Array.prototype.slice.call(ov.querySelectorAll('tr[data-st]'))){
+        var id = tr.getAttribute('data-st'), lab = tr.querySelector('.sl').value.trim(); if (!lab) continue;
+        var s = tr.querySelector('.ss').value.trim(), e2 = tr.querySelector('.se').value.trim(); if ((s && !/^\d{1,2}:\d{2}$/.test(s)) || (e2 && !/^\d{1,2}:\d{2}$/.test(e2))){ bad = true; continue; }
+        var pad = function(x){ return x ? (x.length === 4 ? '0' + x : x) : null; };
+        var row = { label: lab, starts: pad(s), ends: pad(e2), kind: tr.querySelector('.sk').value, color: tr.querySelector('.sc').value, active: tr.querySelector('.sa').checked };
+        var r = id ? await db().from('hr_shift_types').update(row).eq('id', id) : await db().from('hr_shift_types').insert(Object.assign(row, { sort: 200 }));
+        if (r.error){ toastIt('Couldn\u2019t save ' + lab + ': ' + r.error.message, 'er'); return; }
+      }
+      if (bad) toastIt('Some times weren\u2019t like 08:00 and were skipped', 'er');
+      closeOv(); await load(); draw();
+    };
   }
   function vHol(){
     var y = String(S.year), A = admin(), H = D.hol.filter(function(x){ return x.day.slice(0, 4) === y && (!S.region || x.region === 'All' || x.region === S.region); }).sort(function(a, b){ return a.day.localeCompare(b.day); });
@@ -27373,16 +27618,18 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
     h += '<table><thead><tr><th>Date</th><th>Day</th><th>Holiday</th><th>Applies to</th><th>Leave it falls in</th>' + (A ? '<th></th>' : '') + '</tr></thead><tbody>';
     H.forEach(function(x){
       var inLeave = D.leave.filter(function(l){ return l.status === 'approved' && l.starts_on <= x.day && l.ends_on >= x.day && (x.region === 'All' || st(l.user_id).region === x.region) && worksOn(l.user_id, x.day); }).map(function(l){ return nameOf(l.user_id); });
-      h += '<tr><td>' + E(dShow(x.day)) + '</td><td>' + WD[isoDow(x.day) - 1] + '</td><td><b>' + E(x.name) + '</b></td><td>' + (x.region === 'All' ? 'Everyone' : E(x.region)) + '</td><td>' + (inLeave.length ? E(inLeave.join(', ')) + ' <span class="muted">(not deducted)</span>' : '<span class="muted">\u2014</span>') + '</td>' + (A ? '<td class="num"><button class="hr-b rd" data-hdel="' + x.id + '">Remove</button></td>' : '') + '</tr>';
+      h += '<tr><td>' + E(dShow(x.day)) + '</td><td>' + WD[isoDow(x.day) - 1] + '</td><td><b>' + E(x.name) + '</b></td><td>' + (x.region === 'All' ? 'Everyone' : E(x.region)) + '</td><td>' + (inLeave.length ? E(inLeave.join(', ')) + ' <span class="muted">(not deducted)</span>' : '<span class="muted">\u2014</span>') + '</td>' + (A ? '<td class="num" style="white-space:nowrap">' + (D.has48 ? '<button class="hr-b" data-hwork="' + x.id + '" title="Give the people who worked this holiday a day in lieu">Worked by\u2026' + (function(){ var n = D.lieu.filter(function(l){ return l.day === x.day && l.name === x.name; }).length; return n ? ' (' + n + ')' : ''; })() + '</button> ' : '') + '<button class="hr-b rd" data-hdel="' + x.id + '">Remove</button></td>' : '') + '</tr>';
     });
     return h + '</tbody></table></div>';
   }
   function vSetup(){
-    var h = '<div class="hr-card"><div class="hr-ch"><h3>People setup</h3><span class="hr-sp"></span><span class="muted" style="font-size:11px">Changes save straight away</span></div><div class="hr-scroll"><table><thead><tr><th>Person</th><th class="c">Show in People</th><th>Region</th><th>Working week</th><th class="num">Annual days</th><th class="num">Max carry-over</th><th>Start date</th></tr></thead><tbody>';
-    D.people.filter(function(p){ return !S.q || p.name.toLowerCase().indexOf(S.q.toLowerCase()) >= 0; }).forEach(function(p){
+    var h = '<div class="hr-card"><div class="hr-ch"><h3>People setup</h3><span class="hr-sp"></span><span class="muted" style="font-size:11px">Changes save straight away</span></div><div class="hr-scroll"><table><thead><tr><th>Person</th><th class="c">Show in People</th><th>Department</th><th>Region</th><th>Working week</th><th class="num">Annual days</th><th class="num">Max carry-over</th><th>Start date</th></tr></thead><tbody>';
+    var SP = byDept(D.people.filter(function(p){ return (!S.q || p.name.toLowerCase().indexOf(S.q.toLowerCase()) >= 0) && (!S.dept || deptOf(p.id) === S.dept); }));
+    SP.forEach(function(p, i){ h += deptHead(SP, i, 8);
       var s = st(p.id);
-      h += '<tr data-uid="' + p.id + '"><td><b>' + E(p.name) + '</b>' + (D.staff[p.id] ? '' : ' <span class="pill p-x">Default</span>') + '</td><td class="c"><input type="checkbox" data-st="in_people"' + (s.in_people !== false ? ' checked' : '') + '></td><td><select data-st="region" class="hr-s">' + ['UAE','UK','Global'].map(function(r){ return '<option' + (s.region === r ? ' selected' : '') + '>' + r + '</option>'; }).join('') + '</select></td><td><span class="wd">' + [1,2,3,4,5,6,7].map(function(d){ var on = (s.work_days || []).indexOf(d) >= 0; return '<label class="' + (on ? 'on' : '') + '" title="' + WD[d - 1] + '"><input type="checkbox" data-wd="' + d + '"' + (on ? ' checked' : '') + '>' + WD[d - 1].slice(0, 2) + '</label>'; }).join('') + '</span></td><td class="num"><input class="ed" data-st="annual_days" value="' + fmtN(+s.annual_days) + '"></td><td class="num"><input class="ed" data-st="carry_max" value="' + fmtN(+s.carry_max) + '"></td><td><input type="date" data-st="start_date" value="' + E(s.start_date || '') + '" style="font:12px var(--sans);padding:4px 6px;border:1px solid var(--bo2);border-radius:6px"></td></tr>';
+      h += '<tr data-uid="' + p.id + '"><td><b>' + E(p.name) + '</b>' + (D.staff[p.id] ? '' : ' <span class="pill p-x">Default</span>') + (p.nologin ? ' <span class="pill p-x" title="On People only; doesn\u2019t sign in to Amara">No login</span> <a style="cursor:pointer;color:#963030;font-size:11px" data-hrpdel="' + p.id + '">Remove</a>' : '') + '</td><td class="c"><input type="checkbox" data-st="in_people"' + (s.in_people !== false ? ' checked' : '') + '></td><td><select data-st="department" class="hr-s"><option value="">Choose\u2026</option>' + DEPTS.map(function(d){ return '<option' + (s.department === d ? ' selected' : '') + '>' + d + '</option>'; }).join('') + '</select></td><td><select data-st="region" class="hr-s">' + ['UAE','UK','Global'].map(function(r){ return '<option' + (s.region === r ? ' selected' : '') + '>' + r + '</option>'; }).join('') + '</select></td><td><span class="wd">' + [1,2,3,4,5,6,7].map(function(d){ var on = (s.work_days || []).indexOf(d) >= 0; return '<label class="' + (on ? 'on' : '') + '" title="' + WD[d - 1] + '"><input type="checkbox" data-wd="' + d + '"' + (on ? ' checked' : '') + '>' + WD[d - 1].slice(0, 2) + '</label>'; }).join('') + '</span></td><td class="num"><input class="ed" data-st="annual_days" value="' + fmtN(+s.annual_days) + '"></td><td class="num"><input class="ed" data-st="carry_max" value="' + fmtN(+s.carry_max) + '"></td><td><input type="date" data-st="start_date" value="' + E(s.start_date || '') + '" style="font:12px var(--sans);padding:4px 6px;border:1px solid var(--bo2);border-radius:6px"></td></tr>';
     });
+    if (D.has48) h += '</tbody></table></div><div style="display:flex;gap:8px;align-items:center;padding:10px 16px;border-top:1px solid var(--bo)"><input id="hrp-name" placeholder="Name of someone without an Amara login" style="font:12px var(--sans);padding:6px 9px;border:1px solid var(--bo2);border-radius:8px;min-width:260px"><button class="hr-b dk" id="hrp-add">+ Add person</button><span class="muted" style="font-size:11px">For staff who don\u2019t sign in (e.g. Operations). They appear on the calendar and balances; only admins enter their leave.</span></div><table style="display:none"><tbody>';
     return h + '</tbody></table></div><div class="note">Annual days are the default for every year; a different number for one year can be typed in Leave balances. The working week decides which days a leave uses.</div></div>';
   }
 
@@ -27415,7 +27662,8 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
       var already = edit && l.kind === 'annual' && (l.status === 'approved' || l.status === 'requested') ? daysOf(l, y + '-01-01', y + '-12-31') : 0;
       var left = f.left - (edit && l.status === 'approved' && l.kind === 'annual' ? -already : 0) - (k === 'annual' ? n : 0);
       var clash = D.leave.filter(function(o){ return (!l || o.id !== l.id) && o.user_id !== u && o.status === 'approved' && o.starts_on <= b && o.ends_on >= a; }).map(function(o){ return nameOf(o.user_id); });
-      q('lf-sum').innerHTML = '<b>' + fmtN(n) + ' working day' + (n === 1 ? '' : 's') + '</b>' + (hols.length ? ' \u00b7 public holiday not counted: ' + E(hols.join(', ')) : '') +
+      var ys = +a.slice(0, 4), ye = +b.slice(0, 4), split = ys !== ye ? '<br>' + [ys, ye].map(function(yy){ return fmtN(daysOf(Object.assign({}, tmp), yy + '-01-01', yy + '-12-31')) + ' from ' + yy + (yy > new Date().getFullYear() ? ' (taken from ' + yy + '’s allowance in advance)' : ''); }).join(' · ') : '';
+      q('lf-sum').innerHTML = '<b>' + fmtN(n) + ' working day' + (n === 1 ? '' : 's') + '</b>' + split + (hols.length ? ' \u00b7 public holiday not counted: ' + E(hols.join(', ')) : '') +
         (k === 'annual' ? '<br>Annual leave left in ' + y + ' after this: <b' + (left < 0 ? ' class="warn"' : '') + '>' + fmtN(left) + '</b>' : '') +
         (k === 'public_holiday' ? '<br>Not taken from annual leave. For a holiday everyone (or a whole region) gets, add it once in <b>Public holidays</b> instead.' : '') +
         (clash.length ? '<br><span class="warn">Also off then: ' + E(Array.from(new Set(clash)).join(', ')) + '</span>' : '');
@@ -27443,6 +27691,35 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
     document.body.appendChild(ov); ov.querySelector('#lv-x').onclick = closeOv; ov.addEventListener('mousedown', function(e){ if (e.target === ov) closeOv(); });
     var cb = ov.querySelector('[data-cancel]'); if (cb) cb.onclick = function(){ cancelReq(l.id); };
   }
+  function lieuForm(uid){
+    closeOv(); ov = document.createElement('div'); ov.className = 'hr-ov'; var L = D.lieu.filter(function(x){ return x.user_id === uid; }), F = lieuFig(uid);
+    var taken = D.leave.filter(function(l){ return l.user_id === uid && l.status === 'approved' && l.kind === 'public_holiday'; });
+    ov.innerHTML = '<div class="hr-box"><div class="hd"><small>Days in lieu</small><h3>' + E(nameOf(uid)) + '</h3></div><div class="bd"><div class="sum"><b>' + fmtN(F.owed) + ' owed</b> \u00b7 ' + fmtN(F.earned) + ' earned \u00b7 ' + fmtN(F.taken) + ' taken as Public holiday leave</div>' +
+      '<h4 style="margin:12px 0 4px;font-size:11px;color:var(--m2)">EARNED</h4>' + (L.length ? L.map(function(x){ return '<div style="display:flex;gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--bo)"><span style="flex:1">' + E(dShow(x.day)) + ' \u00b7 ' + E(x.name) + (x.note ? ' <span class="muted" style="font-size:11px">' + E(x.note) + '</span>' : '') + '</span><b>' + fmtN(+x.days) + '</b><a style="cursor:pointer;color:#963030" data-ldel="' + x.id + '">\u00d7</a></div>'; }).join('') : '<div class="muted">None yet.</div>') +
+      '<h4 style="margin:12px 0 4px;font-size:11px;color:var(--m2)">TAKEN</h4>' + (taken.length ? taken.map(function(l){ return '<div style="padding:3px 0">' + E(rangeTxt(l.starts_on, l.ends_on)) + ' \u00b7 ' + fmtN(daysOf(l)) + '</div>'; }).join('') : '<div class="muted">None yet.</div>') +
+      '<h4 style="margin:14px 0 4px;font-size:11px;color:var(--m2)">ADD</h4><label class="r"><span>Date</span><input type="date" id="lz-d" value="' + today() + '"></label><label class="r"><span>For</span><input id="lz-n" placeholder="e.g. Worked on National Day"></label><label class="r"><span>Days</span><input id="lz-x" type="number" step="0.5" min="0.5" value="1"></label></div>' +
+      '<div class="ft"><button class="hr-b" id="lz-c">Close</button><button class="hr-b dk" id="lz-ok">Add</button></div></div>';
+    document.body.appendChild(ov); ov.addEventListener('mousedown', function(e){ if (e.target === ov) closeOv(); });
+    ov.querySelector('#lz-c').onclick = closeOv;
+    ov.querySelectorAll('[data-ldel]').forEach(function(a){ a.onclick = async function(){ if (!confirm('Remove this day in lieu?')) return; var r = await db().from('hr_lieu').delete().eq('id', a.getAttribute('data-ldel')); if (r.error) return toastIt(r.error.message, 'er'); await load(); draw(); lieuForm(uid); }; });
+    ov.querySelector('#lz-ok').onclick = async function(){ var n = ov.querySelector('#lz-n').value.trim(), d = ov.querySelector('#lz-d').value, x = parseFloat(ov.querySelector('#lz-x').value); if (!n || !d || !(x > 0)) return toastIt('Add a date, what it\u2019s for and the days', 'er');
+      var r = await db().from('hr_lieu').insert({ user_id: uid, day: d, name: n, days: x }); if (r.error) return toastIt('Couldn\u2019t add: ' + r.error.message, 'er'); await load(); draw(); lieuForm(uid); };
+  }
+  function workedForm(hol){
+    if (!hol) return; closeOv(); ov = document.createElement('div'); ov.className = 'hr-ov';
+    var P = people().filter(function(p){ return hol.region === 'All' || st(p.id).region === hol.region; }), had = {}; D.lieu.forEach(function(l){ if (l.day === hol.day && l.name === hol.name) had[l.user_id] = l.id; });
+    ov.innerHTML = '<div class="hr-box"><div class="hd"><small>' + E(dShow(hol.day)) + '</small><h3>Who worked ' + E(hol.name) + '?</h3></div><div class="bd"><p class="muted" style="font-size:12px;margin:0 0 8px">Each person ticked gets 1 day in lieu, to take later as Public holiday leave.</p>' +
+      P.map(function(p, i){ return (i && deptOf(P[i - 1].id) === deptOf(p.id) ? '' : '<div style="margin:8px 0 2px;font-size:11px;font-weight:700;color:var(--m2)">' + E(deptOf(p.id)) + '</div>') + '<label style="display:flex;gap:8px;align-items:center;padding:3px 0"><input type="checkbox" data-w="' + p.id + '"' + (had[p.id] ? ' checked' : '') + '> ' + E(p.name) + '</label>'; }).join('') +
+      '</div><div class="ft"><button class="hr-b" id="wk-c">Cancel</button><button class="hr-b dk" id="wk-ok">Save</button></div></div>';
+    document.body.appendChild(ov); ov.addEventListener('mousedown', function(e){ if (e.target === ov) closeOv(); }); ov.querySelector('#wk-c').onclick = closeOv;
+    ov.querySelector('#wk-ok').onclick = async function(){
+      var add = [], del = [];
+      ov.querySelectorAll('[data-w]').forEach(function(c){ var u = c.getAttribute('data-w'); if (c.checked && !had[u]) add.push({ user_id: u, day: hol.day, name: hol.name, days: 1, note: 'Worked the public holiday' }); if (!c.checked && had[u]) del.push(had[u]); });
+      if (add.length){ var r = await db().from('hr_lieu').insert(add); if (r.error) return toastIt(r.error.message, 'er'); }
+      if (del.length){ var r2 = await db().from('hr_lieu').delete().in('id', del); if (r2.error) return toastIt(r2.error.message, 'er'); }
+      closeOv(); toastIt('Days in lieu saved'); await load(); draw();
+    };
+  }
   async function cancelReq(id){ if (!confirm('Cancel this leave request?')) return; var r = await db().rpc('hr_cancel_request', { leave: id }); if (r.error) return toastIt('Couldn\u2019t cancel: ' + r.error.message, 'er'); closeOv(); toastIt('Request cancelled'); await load(); draw(); }
   async function decide(status, id){
     var note = status === 'declined' ? (prompt('Reason for declining (the person will see it). Optional:') || '') : '';
@@ -27453,22 +27730,24 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
   }
   function rotaPick(td, uid, day){
     var old = document.querySelector('.hr-pick'); if (old) old.remove();
-    var p = document.createElement('div'); p.className = 'hr-pick'; var r = td.getBoundingClientRect();
-    p.innerHTML = Object.keys(SHIFT).map(function(k){ return '<button data-sh="' + k + '"><i class="' + (k === 'off' ? 'k-roff' : 'k-' + k) + '" style="' + (k === 'duty' ? 'background:#EAF1E7' : '') + '"></i>' + SHIFT[k][0] + '</button>'; }).join('') + '<button data-sh=""><i style="border:1px solid #ccc"></i>Clear (normal day)</button><button data-sh="note">\u270e Add a note\u2026</button>';
-    p.style.top = Math.min(r.bottom + 4, window.innerHeight - 260) + 'px'; p.style.left = Math.min(r.left, window.innerWidth - 200) + 'px';
-    // shift classes live under #hr; copy the colours for the picker
-    p.querySelectorAll('i').forEach(function(i){ var c = i.className; if (c){ var t = document.querySelector('#hr .' + c.split(' ')[0]); } });
+    var p = document.createElement('div'); p.className = 'hr-pick'; var r = td.getBoundingClientRect(), dp = deptOf(uid);
+    var T = D.stypes.filter(function(t){ return t.active !== false; }).sort(function(a, b){ return ((a.dept === dp ? 0 : 1) - (b.dept === dp ? 0 : 1)) || ((a.sort || 0) - (b.sort || 0)); });
+    p.innerHTML = '<div style="max-height:300px;overflow:auto">' + T.map(function(t){ return '<button data-ty="' + t.id + '"><i style="background:' + (CHIPC[t.color] || CHIPC.mid).split(';')[0] + '"></i>' + E(t.label) + '</button>'; }).join('') +
+      (T.length ? '' : Object.keys(SHIFT).filter(function(k){ return k !== 'off'; }).map(function(k){ return '<button data-sh="' + k + '"><i style="background:#F4EBD6"></i>' + SHIFT[k][0] + '</button>'; }).join('')) + '</div>' +
+      '<button data-sh="off"><i style="background:#DCEBD6"></i>Off</button><button data-sh=""><i style="border:1px solid #ccc"></i>Clear (normal day)</button><button data-sh="note">\u270e Add a note\u2026</button>';
+    p.style.top = Math.min(r.bottom + 4, window.innerHeight - 380) + 'px'; p.style.left = Math.min(r.left, window.innerWidth - 220) + 'px';
     document.body.appendChild(p);
     var close = function(e){ if (!p.contains(e.target)){ p.remove(); document.removeEventListener('mousedown', close, true); } }; setTimeout(function(){ document.addEventListener('mousedown', close, true); }, 0);
     p.addEventListener('click', async function(e){
-      var b = e.target.closest('[data-sh]'); if (!b) return; var sh = b.getAttribute('data-sh'), key = uid + '|' + day, ex = D.rota[key]; p.remove();
-      var res;
-      if (sh === 'note'){ var n = prompt('Note for this day:', (ex && ex.note) || ''); if (n === null) return; res = await db().from('hr_rota').upsert({ user_id: uid, day: day, shift: (ex && ex.shift) || 'duty', note: n || null, updated_at: new Date().toISOString(), updated_by: me() }); }
-      else if (!sh) res = await db().from('hr_rota').delete().eq('user_id', uid).eq('day', day);
-      else res = await db().from('hr_rota').upsert({ user_id: uid, day: day, shift: sh, note: ex && ex.note || null, updated_at: new Date().toISOString(), updated_by: me() });
+      var b = e.target.closest('[data-sh],[data-ty]'); if (!b) return; var key = uid + '|' + day, ex = D.rota[key]; p.remove(); document.removeEventListener('mousedown', close, true);
+      var res, base = { user_id: uid, day: day, note: ex && ex.note || null, updated_at: new Date().toISOString(), updated_by: me() };
+      if (b.hasAttribute('data-ty')) res = await db().from('hr_rota').upsert(Object.assign(base, { shift: 'type', shift_type: b.getAttribute('data-ty') }), { onConflict: 'user_id,day' });
+      else { var sh = b.getAttribute('data-sh');
+        if (sh === 'note'){ var n = prompt('Note for this day:', (ex && ex.note) || ''); if (n === null) return; res = await db().from('hr_rota').upsert(Object.assign(base, { shift: (ex && ex.shift) || 'duty', shift_type: ex && ex.shift_type || null, note: n || null }), { onConflict: 'user_id,day' }); }
+        else if (!sh) res = await db().from('hr_rota').delete().eq('user_id', uid).eq('day', day);
+        else res = await db().from('hr_rota').upsert(Object.assign(base, { shift: sh, shift_type: null }), { onConflict: 'user_id,day' }); }
       if (res.error) return toastIt('Couldn\u2019t save: ' + res.error.message, 'er');
-      if (!sh) delete D.rota[key]; else if (sh !== 'note') D.rota[key] = Object.assign({}, ex || {}, { user_id: uid, day: day, shift: sh }); else await load();
-      draw();
+      await load(); draw();
     });
   }
 
@@ -27487,6 +27766,10 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
     var ro = t.closest('[data-rota]'); if (ro && A){ var pr = ro.getAttribute('data-rota').split('|'); return rotaPick(ro, pr[0], pr[1]); }
     var lv = t.closest('[data-leave]'); if (lv){ var l = D.leave.find(function(x){ return x.id === lv.getAttribute('data-leave'); }); if (l) return A ? leaveForm(l) : leaveView(l); }
     var ce = t.closest('[data-cell]'); if (ce && A){ var cp = ce.getAttribute('data-cell').split('|'); return leaveForm(null, { uid: cp[0], day: cp[1] }); }
+    var lb = t.closest('[data-lieu]'); if (lb && A) return lieuForm(lb.getAttribute('data-lieu'));
+    var hw = t.closest('[data-hwork]'); if (hw && A) return workedForm(D.hol.find(function(x){ return x.id === hw.getAttribute('data-hwork'); }));
+    var hp = t.closest('[data-hrpdel]'); if (hp && A){ if (!confirm('Remove ' + nameOf(hp.getAttribute('data-hrpdel')) + ' from People? Their leave stays saved; they just stop showing.')) return; var rr = await db().from('hr_people').update({ active: false }).eq('id', hp.getAttribute('data-hrpdel')); if (rr.error) return toastIt(rr.error.message, 'er'); await load(); return draw(); }
+    if (t.id === 'hrp-add' && A){ var nm = (document.getElementById('hrp-name').value || '').trim(); if (!nm) return; var ra = await db().from('hr_people').insert({ name: nm }).select().single(); if (ra.error) return toastIt('Couldn\u2019t add: ' + ra.error.message, 'er'); toastIt(nm + ' added. Set their department and days below.'); await load(); return draw(); }
     if (t.id === 'hr-add') return leaveForm(null, null);
     if (t.id === 'hr-xl') return excel();
     if (t.id === 'hh-add'){
@@ -27502,9 +27785,25 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
       var rows2 = list.map(function(x){ var ex = D.years[x.p.id + '|' + y] || {}; return { user_id: x.p.id, year: y, days: ex.days != null ? ex.days : null, carried: x.c, adjust: ex.adjust || 0, note: ex.note || null, updated_at: new Date().toISOString() }; });
       var r3 = await db().from('hr_year').upsert(rows2, { onConflict: 'user_id,year' }); if (r3.error) return toastIt(r3.error.message, 'er'); toastIt('Carried over'); await load(); return draw();
     }
+    var cv = t.closest('[data-cover]'); if (cv && A){ var cp2 = cv.getAttribute('data-cover').split('|'), role = cp2[0], dd = cp2[1];
+      var list = byDept(D.people.filter(function(p){ return st(p.id).in_people !== false && (role === 'clinical' ? ['Doctors', 'Nurses'].indexOf(deptOf(p.id)) >= 0 : role === 'midnight' ? deptOf(p.id) === 'Concierge' || deptOf(p.id) === 'No department yet' : deptOf(p.id) !== 'Doctors'); }));
+      return peoplePick(cv, (role === 'midnight' ? 'Midnight on call' : role === 'clinical' ? 'Clinical on call' : 'Supports ' + nameOf(role.slice(8))) + ' \u00b7 ' + dShow(dd), coverOf(dd, role), list, role !== 'midnight', function(ids){ saveCover(role, dd, ids); }); }
+    if (t.id === 'hr-duties' && A) return dutiesForm();
+    if (t.id === 'hr-stypes' && A) return shiftsForm();
+    if (t.id === 'hr-rotwk' && A){
+      var w1 = weekStart(), pw = addD(w1, -7), P2 = people(), groups = {};
+      P2.forEach(function(p){ (groups[deptOf(p.id)] || (groups[deptOf(p.id)] = [])).push(p); });
+      var rows5 = [];
+      Object.keys(groups).forEach(function(g){ var G = groups[g]; if (G.length < 2) return;
+        G.forEach(function(p, i){ var from = G[(i - 1 + G.length) % G.length];
+          for (var k = 0; k < 7; k++){ var x = D.rota[from.id + '|' + addD(pw, k)]; if (!x) continue; rows5.push({ user_id: p.id, day: addD(w1, k), shift: x.shift, shift_type: x.shift_type || null, note: null, updated_at: new Date().toISOString(), updated_by: me() }); } }); });
+      if (!rows5.length) return toastIt('Nothing set last week', 'in');
+      if (!confirm('Rotate last week into this week? In each department, everyone gets last week\u2019s shifts of the person listed above them (the first person gets the last person\u2019s). ' + rows5.length + ' days; shifts already set this week are replaced. Leave and holidays still show over them.')) return;
+      var r6 = await db().from('hr_rota').upsert(rows5, { onConflict: 'user_id,day' }); if (r6.error) return toastIt(r6.error.message, 'er'); toastIt('Rotated'); await load(); return draw();
+    }
     if (t.id === 'hr-copywk'){
       var w0 = weekStart(), prev = addD(w0, -7), rows3 = [];
-      Object.keys(D.rota).forEach(function(k){ var x = D.rota[k]; if (x.day >= prev && x.day < w0) rows3.push({ user_id: x.user_id, day: addD(x.day, 7), shift: x.shift, note: x.note, updated_at: new Date().toISOString(), updated_by: me() }); });
+      Object.keys(D.rota).forEach(function(k){ var x = D.rota[k]; if (x.day >= prev && x.day < w0) rows3.push(Object.assign({ user_id: x.user_id, day: addD(x.day, 7), shift: x.shift, note: x.note, updated_at: new Date().toISOString(), updated_by: me() }, D.has49 ? { shift_type: x.shift_type || null } : {})); });
       if (!rows3.length) return toastIt('Nothing set last week', 'in');
       if (!confirm('Copy ' + rows3.length + ' shift' + (rows3.length === 1 ? '' : 's') + ' from last week? Shifts already set this week are replaced.')) return;
       var r4 = await db().from('hr_rota').upsert(rows3, { onConflict: 'user_id,day' }); if (r4.error) return toastIt(r4.error.message, 'er'); toastIt('Copied'); await load(); return draw();
@@ -27519,22 +27818,24 @@ body.amara-no-messages #amc-fab,body.amara-no-messages #amc-panel{display:none!i
       var r = await db().from('hr_year').upsert(row, { onConflict: 'user_id,year' }); if (r.error) return toastIt(r.error.message, 'er'); D.years[p[0] + '|' + y] = row; return draw();
     }
     var tr = t.closest('tr[data-uid]'); if (tr && admin()){
-      var uid = tr.getAttribute('data-uid'), cur = st(uid), row2 = { user_id: uid, region: cur.region, work_days: (cur.work_days || []).slice(), annual_days: +cur.annual_days, carry_max: +cur.carry_max, start_date: cur.start_date || null, in_people: cur.in_people !== false, updated_at: new Date().toISOString(), updated_by: me() };
+      var uid = tr.getAttribute('data-uid'), cur = st(uid), row2 = { user_id: uid, department: cur.department || null, region: cur.region, work_days: (cur.work_days || []).slice(), annual_days: +cur.annual_days, carry_max: +cur.carry_max, start_date: cur.start_date || null, in_people: cur.in_people !== false, updated_at: new Date().toISOString(), updated_by: me() };
       var k = t.getAttribute('data-st'), wd = t.getAttribute('data-wd');
       if (wd){ var n = +wd; row2.work_days = row2.work_days.filter(function(x){ return x !== n; }); if (t.checked) row2.work_days.push(n); row2.work_days.sort(); }
       else if (k === 'in_people') row2.in_people = t.checked; else if (k === 'annual_days' || k === 'carry_max'){ var f = parseFloat(t.value); if (isNaN(f) || f < 0) return draw(); row2[k] = f; } else if (k) row2[k] = t.value || null;
+      if (!D.has48) delete row2.department;
       var r2 = await db().from('hr_staff').upsert(row2, { onConflict: 'user_id' }); if (r2.error) return toastIt('Couldn\u2019t save: ' + r2.error.message, 'er');
       D.staff[uid] = row2; draw();
     }
   });
+  page.addEventListener('change', function(e){ if (e.target.id === 'hr-uk'){ S.uk = e.target.checked; save(); draw(); } });
   page.addEventListener('input', function(e){ if (e.target.id !== 'hr-q') return; S.q = e.target.value; clearTimeout(deb); deb = setTimeout(function(){ var pos = e.target.selectionStart; draw(); var n = document.getElementById('hr-q'); if (n){ n.focus(); try { n.setSelectionRange(pos, pos); } catch(x){} } }, 300); });
 
   function excel(){
     if (typeof _loadXLSX !== 'function') return alert('Excel export is not available.');
     _loadXLSX(function(){
       var wb = XLSX.utils.book_new(), y = S.year, P = people();
-      var B = [['Person', 'Region', 'Working week', 'Days for ' + y, 'Carried in', 'Adjust', 'Total', 'Taken', 'Booked', 'Requested', 'Left', 'Sick days', 'Unpaid days', 'Other leave days']];
-      P.forEach(function(p){ var f = yearFig(p.id, y); B.push([p.name, st(p.id).region, wdText(st(p.id).work_days), f.ent, f.carried, f.adjust, f.total, f.taken, f.booked, f.req, f.left, f.sick, f.unpaid, f.other]); });
+      var B = [['Department', 'Person', 'Region', 'Working week', 'Days for ' + y, 'Carried in', 'Adjust', 'Total', 'Taken', 'Booked', 'Requested', 'Left', 'Sick days', 'Unpaid days', 'Other leave days']];
+      P.forEach(function(p){ var f = yearFig(p.id, y); B.push([deptOf(p.id), p.name, st(p.id).region, wdText(st(p.id).work_days), f.ent, f.carried, f.adjust, f.total, f.taken, f.booked, f.req, f.left, f.sick, f.unpaid, f.other]); });
       var L = [['Person', 'Type', 'From', 'To', 'Half day', 'Working days', 'Status', 'Cover', 'Decided by', 'Decided on']];
       D.leave.filter(function(l){ return l.starts_on.slice(0, 4) <= String(y) && l.ends_on.slice(0, 4) >= String(y); }).forEach(function(l){ L.push([nameOf(l.user_id), labelFor(l), l.starts_on, l.ends_on, l.half ? l.half.toUpperCase() : '', daysOf(l, y + '-01-01', y + '-12-31'), l.status, l.cover_id ? nameOf(l.cover_id) : '', l.decided_by ? nameOf(l.decided_by) : '', l.decided_at ? l.decided_at.slice(0, 10) : '']); });
       var H = [['Date', 'Holiday', 'Applies to']]; D.hol.filter(function(h){ return h.day.slice(0, 4) === String(y); }).forEach(function(h){ H.push([h.day, h.name, h.region]); });
