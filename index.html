@@ -11287,7 +11287,7 @@ function refreshPatientsPage(){
   if(curPatViewId!=null&&patients.some(function(p){return p.id==curPatViewId;})){viewPat(curPatViewId);}
   else{curPatViewId=null;renderPats();}
 }
-function openNewPat(){if(!(_authProfile&&_authProfile.role==='admin')){toast('Only admins can add patients','er');return;}curPat={name:'',notes:'',billTo:'',region:'UAE'};document.getElementById('pmod-t').textContent='Add Patient';document.getElementById('pmod-body').innerHTML=renderPatForm();openMod('pmod');}
+function openNewPat(){if(!(_authProfile&&_authProfile.role==='admin')){toast('Only admins can add patients','er');return;}curPat={name:'',notes:'',billTo:'',region:''};document.getElementById('pmod-t').textContent='Add Patient';document.getElementById('pmod-body').innerHTML=renderPatForm();openMod('pmod');}
 function editPat(id){var p=patients.find(function(x){return x.id==id;});if(!p)return;curPat=Object.assign({},p);curPat.region=pRegion(p.name)||'UAE';document.getElementById('pmod-t').textContent='Edit Patient';document.getElementById('pmod-body').innerHTML=renderPatForm();openMod('pmod');}
 function _regionCountry(r){return r==='UK'?'United Kingdom':r==='Global'?'Global':'United Arab Emirates';}
 function _patInitials(n){return (String(n||'').trim().split(/\s+/).slice(0,2).map(function(w){return w[0]||'';}).join('')||'?').toUpperCase();}
@@ -11339,7 +11339,7 @@ function renderPatForm(){
     '<div class="fg"><label class="fl">Bill To</label>'+
     '<input class="fi" value="'+esc(curPat.billTo||'')+'" placeholder="Name, company or insurer" oninput="curPat.billTo=this.value"></div>'+
     '<div class="fg"><label class="fl">Region</label>'+
-    '<select class="fi" onchange="curPat.region=this.value">'+['UAE','UK','Global'].map(function(r){return '<option'+((curPat.region||'UAE')===r?' selected':'')+'>'+r+'</option>';}).join('')+'</select>'+
+    '<select class="fi" onchange="curPat.region=this.value">'+(curPat.region?'':'<option value="" selected disabled>Choose UAE, UK or Global\u2026</option>')+['UAE','UK','Global'].map(function(r){return '<option'+(curPat.region===r?' selected':'')+'>'+r+'</option>';}).join('')+'</select>'+
     '<p style="font-size:10px;color:var(--m2);margin:3px 0 0;">Sets the patient code prefix (UAE- / UK- / GL-). The code is assigned automatically and stays fixed.</p></div>'+
     '<div class="fg"><label class="fl">Rolling Invoice</label>'+
     (function(){
@@ -11415,6 +11415,7 @@ function renderPatForm(){
 }
 async function savePat(){
   if(!(curPat.name||'').trim()){toast('Patient name is required','er');return;}
+  if(!curPat.region){toast('Choose the patient\u2019s region (UAE, UK or Global) \u2014 it sets their patient code','er');return;}   // 26 Dec: no silent UAE default
   // Prevent duplicates — check if a patient with this name already exists (excluding self when editing)
   var existing=patients.find(function(p){
     return p.name.trim().toLowerCase()===(curPat.name||'').trim().toLowerCase()&&p.id!==curPat.id;
@@ -23316,7 +23317,7 @@ body.dash-panel-open .amara-ask-fab{display:none!important;}
   // New version check: browsers (Safari especially, and Amara saved to a phone's home screen) can keep showing
   // an old copy of this page. Every 10 minutes, and when the page comes back into view, look for a newer copy
   // and offer a one-tap reload.
-  var BUILD = '2026-12-26e'; window.AMARA_BUILD = BUILD;
+  var BUILD = '2026-12-26f'; window.AMARA_BUILD = BUILD;
   var seenNewer = '';
   function checkVersion(){
     if (!window.fetch || document.hidden) return;
