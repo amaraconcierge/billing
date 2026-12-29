@@ -21499,8 +21499,7 @@ body.amara-dash-sp.amara-on-dash #nav-main,body.amara-dash-sp.amara-on-dash #nav
           if (x.children.length === 0 && (t === 'United Arab Emirates' || t === 'United Kingdom' || t === 'Global') && /border-radius:20px/.test(x.getAttribute('style') || '')) x.remove();
           if (t.replace(/[^A-Za-z]/g, '') === 'Region' && x.parentElement && /space-between/.test(x.parentElement.getAttribute('style') || '')) x.parentElement.remove(); });
       }
-      var pm = document.getElementById('pmod-body');
-      if (pm) pm.querySelectorAll('label.fl').forEach(function(l){ if ((l.textContent || '').trim() === 'Region') { var g = l.closest('.fg'); if (g) g.style.display = 'none'; } });
+      // 29 Dec: the Region box in Add / Edit patient stays visible, so a patient's region (and code prefix) can be set
     } catch (x) {}
   }
   window._regEdge = function(){ return '--code-consult'; };
@@ -23317,7 +23316,7 @@ body.dash-panel-open .amara-ask-fab{display:none!important;}
   // New version check: browsers (Safari especially, and Amara saved to a phone's home screen) can keep showing
   // an old copy of this page. Every 10 minutes, and when the page comes back into view, look for a newer copy
   // and offer a one-tap reload.
-  var BUILD = '2026-12-26f'; window.AMARA_BUILD = BUILD;
+  var BUILD = '2026-12-29a'; window.AMARA_BUILD = BUILD;
   var seenNewer = '';
   function checkVersion(){
     if (!window.fetch || document.hidden) return;
